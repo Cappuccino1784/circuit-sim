@@ -90,6 +90,7 @@ public final class CircuitSimApp extends Application {
     private Snapshot shownSnapshot;
     private long lastTraceUpdate;
     private boolean autosaveDirty;
+    private boolean spaceDown;
 
     @Override
     public void start(Stage stage) {
@@ -137,11 +138,29 @@ public final class CircuitSimApp extends Application {
 
         Scene scene = new Scene(root, 1280, 800);
         scene.getStylesheets().add(getClass().getResource("app.css").toExternalForm());
+        // Space: hold and drag to pan the schematic; a tap without panning runs or pauses.
         scene.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
             if (e.getCode() == KeyCode.SPACE && !e.isShortcutDown()
                     && !(scene.getFocusOwner() instanceof TextInputControl)) {
-                toggleRun();
+                if (!spaceDown) {
+                    spaceDown = true;
+                    canvas.setSpaceHeld(true);
+                }
                 e.consume();
+            }
+        });
+        scene.addEventFilter(KeyEvent.KEY_RELEASED, e -> {
+            if (e.getCode() == KeyCode.SPACE && spaceDown) {
+                spaceDown = false;
+                if (!canvas.setSpaceHeld(false)) toggleRun();
+                e.consume();
+            }
+        });
+        stage.focusedProperty().addListener((o, was, focused) -> {
+            if (!focused && spaceDown) {
+                // The key-up may never arrive once the window loses focus.
+                spaceDown = false;
+                canvas.setSpaceHeld(false);
             }
         });
         canvas.setStatusSink(status::setText);
@@ -678,7 +697,8 @@ public final class CircuitSimApp extends Application {
                 • Every analog circuit needs a Ground part.
 
                 Simulate
-                • Space runs or pauses; Step advances one time step; Reset returns to the start.
+                • Tap Space to run or pause; Step advances one time step; Reset returns to the start.
+                • Hold Space and drag to move around the schematic; scroll to zoom.
                 • DC point solves the steady state (capacitors open, inductors shorted).
                 • Click switches while running. Hover over a wire to read its voltage.
                 • Voltage and current probes appear on the Oscilloscope; logic probes and lamps on the Logic analyzer.

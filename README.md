@@ -50,7 +50,8 @@ Not done yet: English/Vietnamese resource bundles (P2), TestFX UI tests, subcirc
 
 | Key | Action |
 |---|---|
-| Space | Run / pause |
+| Space (tap) | Run / pause |
+| Space (hold) + drag | Pan the schematic (right- or middle-drag also pans) |
 | R | Rotate selection (or the part being placed) |
 | W | Wire tool |
 | Delete | Delete selection |

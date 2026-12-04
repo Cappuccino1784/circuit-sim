@@ -77,6 +77,8 @@ final class SchematicCanvas extends Pane {
     private double panMouseX;
     private double panMouseY;
     private boolean panning;
+    private boolean spaceHeld;
+    private boolean spacePanned;
 
     private Set<String> highlighted = Set.of();
     private boolean showVoltages = true;
@@ -377,13 +379,32 @@ final class SchematicCanvas extends Pane {
 
     // ------------------------------------------------------------ mouse
 
+    private Cursor toolCursor() { return tool == Tool.SELECT ? Cursor.DEFAULT : Cursor.CROSSHAIR; }
+
+    /**
+     * Space held down: dragging with any mouse button pans the view (like a hand tool).
+     * @return when Space is let go, whether the view was panned while it was held
+     */
+    boolean setSpaceHeld(boolean held) {
+        boolean panned = spacePanned;
+        spaceHeld = held;
+        spacePanned = false;
+        if (!panning) setCursor(held ? Cursor.OPEN_HAND : toolCursor());
+        if (!held && panning) {
+            panning = false;
+            setCursor(toolCursor());
+        }
+        return panned;
+    }
+
     private void pressed(MouseEvent e) {
         requestFocus();
         double wx = worldX(e.getX()), wy = worldY(e.getY());
         Point gp = snap(e.getX(), e.getY());
         mouseGrid = gp;
-        if (e.getButton() == MouseButton.MIDDLE || (e.getButton() == MouseButton.SECONDARY && tool != Tool.WIRE)) {
-            if (e.getButton() == MouseButton.SECONDARY && tool == Tool.PLACE) {
+        boolean panButton = e.getButton() == MouseButton.MIDDLE || (e.getButton() == MouseButton.SECONDARY && tool != Tool.WIRE);
+        if (spaceHeld || panButton) {
+            if (!spaceHeld && e.getButton() == MouseButton.SECONDARY && tool == Tool.PLACE) {
                 cancelOperation();
                 redraw();
                 return;
@@ -391,7 +412,7 @@ final class SchematicCanvas extends Pane {
             panning = true;
             panMouseX = e.getX();
             panMouseY = e.getY();
-            setCursor(Cursor.MOVE);
+            setCursor(spaceHeld ? Cursor.CLOSED_HAND : Cursor.MOVE);
             return;
         }
         switch (tool) {
@@ -454,6 +475,7 @@ final class SchematicCanvas extends Pane {
         Point gp = snap(e.getX(), e.getY());
         mouseGrid = gp;
         if (panning) {
+            if (spaceHeld) spacePanned = true;
             panX += e.getX() - panMouseX;
             panY += e.getY() - panMouseY;
             panMouseX = e.getX();
@@ -489,7 +511,7 @@ final class SchematicCanvas extends Pane {
         Point gp = snap(e.getX(), e.getY());
         if (panning) {
             panning = false;
-            setCursor(tool == Tool.SELECT ? Cursor.DEFAULT : Cursor.CROSSHAIR);
+            setCursor(spaceHeld ? Cursor.OPEN_HAND : toolCursor());
             return;
         }
         if (wirePoints != null && wireByDrag) {
@@ -616,7 +638,7 @@ final class SchematicCanvas extends Pane {
         return switch (tool) {
             case PLACE -> "Click to place. R rotates, Esc cancels, Shift+click places several.";
             case WIRE -> "Click to add corners; click a pin or wire to finish. Esc cancels.";
-            default -> "Drag from a pin to draw a wire. Drag parts to move them. Scroll to zoom, right-drag to pan.";
+            default -> "Drag from a pin to draw a wire. Drag parts to move them. Scroll to zoom; hold Space and drag to pan.";
         };
     }
 
