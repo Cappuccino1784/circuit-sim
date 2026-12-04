@@ -39,6 +39,10 @@
     -fx-border-width: 1 0 0 0;
 }
 
+.palette-folder {
+    -fx-font-weight: bold;
+}
+
 .problem-error {
     -fx-text-fill: #c92a2a;
     -fx-font-weight: bold;
