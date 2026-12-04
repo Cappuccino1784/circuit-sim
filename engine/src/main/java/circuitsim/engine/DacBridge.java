@@ -1,0 +1,81 @@
+package circuitsim.engine;
+
+import circuitsim.engine.analog.AnalogElement;
+import circuitsim.engine.analog.AnalogState;
+import circuitsim.engine.analog.Mna;
+import circuitsim.engine.digital.DigitalSimulator;
+import circuitsim.engine.digital.Logic;
+
+/**
+ * Digital-to-analog bridge: a voltage source (to ground) with series resistance whose voltage ramps to the
+ * new logic level over a finite rise time. X drives the midpoint; Z disconnects the output.
+ */
+public class DacBridge extends AnalogElement implements DigitalSimulator.NetListener {
+    private double vLow;
+    private double vHigh;
+    private double resistance;
+    private double riseTime;
+    private double vStart;
+    private double vTarget;
+    private double tChange;
+    private boolean connected;
+
+    public DacBridge(String name, int analogOut, double vLow, double vHigh, double resistance, double riseTime) {
+        super(name, analogOut);
+        configure(vLow, vHigh, resistance, riseTime);
+        reset();
+    }
+
+    public final void configure(double vLow, double vHigh, double resistance, double riseTime) {
+        if (!(resistance > 0)) throw new IllegalArgumentException("Output resistance must be positive");
+        if (!(riseTime >= 0)) throw new IllegalArgumentException("Rise time must not be negative");
+        this.vLow = vLow;
+        this.vHigh = vHigh;
+        this.resistance = resistance;
+        this.riseTime = riseTime;
+    }
+
+    @Override
+    public void reset() {
+        vStart = vTarget = vLow;
+        tChange = Double.NEGATIVE_INFINITY;
+        connected = false;
+    }
+
+    @Override
+    public void changed(double time, Logic value) {
+        vStart = level(time);
+        tChange = time;
+        connected = value != Logic.Z;
+        vTarget = switch (value) {
+            case HIGH -> vHigh;
+            case LOW -> vLow;
+            default -> (vLow + vHigh) / 2;
+        };
+    }
+
+    private double level(double t) {
+        if (riseTime == 0 || t >= tChange + riseTime) return vTarget;
+        return vStart + (vTarget - vStart) * (t - tChange) / riseTime;
+    }
+
+    @Override
+    public void stamp(Mna m, AnalogState s) {
+        if (!connected) return;
+        double v = s.isDc() ? vTarget : level(s.time());
+        m.conductance(n[0], 0, 1 / resistance);
+        m.current(0, n[0], v / resistance);
+    }
+
+    /** Current flowing from the circuit into the bridge output. */
+    @Override
+    public double current(AnalogState s) {
+        return connected ? (s.v(n[0]) - level(s.time())) / resistance : 0;
+    }
+
+    @Override
+    public double nextBreakpoint(double t) {
+        double end = tChange + riseTime;
+        return end > t ? end : Double.POSITIVE_INFINITY;
+    }
+}

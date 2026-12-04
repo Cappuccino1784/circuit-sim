@@ -1,0 +1,44 @@
+package circuitsim.engine.analog;
+
+/** What an element needs to know while stamping: time, step and the current solution guess. */
+public final class AnalogState {
+    final int nodes;
+    double time;
+    double dt;
+    boolean dc = true;
+    boolean trapezoidal;
+    double sourceScale = 1;
+    boolean limited;
+    double[] x;
+    double[] prev;
+
+    AnalogState(int nodes, int size) {
+        this.nodes = nodes;
+        this.x = new double[size];
+        this.prev = new double[size];
+    }
+
+    /** Time at the end of the step being solved (seconds). */
+    public double time() { return time; }
+
+    /** Step size in seconds; 0 during DC analysis. */
+    public double dt() { return dt; }
+
+    /** True during DC operating-point analysis (capacitors open, inductors shorted). */
+    public boolean isDc() { return dc; }
+
+    /** True if this step uses the trapezoidal rule, false for backward Euler. */
+    public boolean isTrapezoidal() { return trapezoidal; }
+
+    /** Factor applied to independent sources (used for source stepping in DC). */
+    public double sourceScale() { return sourceScale; }
+
+    /** Voltage of a node in the current Newton guess. */
+    public double v(int node) { return node == 0 ? 0 : x[node - 1]; }
+
+    /** Branch current in the current Newton guess. */
+    public double branch(int b) { return x[nodes + b]; }
+
+    /** Elements call this when they limited a voltage step, so the iteration is not yet converged. */
+    public void markLimited() { limited = true; }
+}

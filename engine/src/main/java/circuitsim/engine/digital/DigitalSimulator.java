@@ -1,0 +1,147 @@
+package circuitsim.engine.digital;
+
+import circuitsim.engine.SimulationException;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.PriorityQueue;
+import java.util.Set;
+
+/** Event-driven logic simulator. Only parts whose inputs changed are re-evaluated. */
+public final class DigitalSimulator {
+    /** Notified when a net's resolved value changes. */
+    public interface NetListener {
+        void changed(double time, Logic value);
+    }
+
+    private record Driver(DigitalElement element, int output) {}
+
+    private record Event(double time, long seq, DigitalElement element, int output, Logic value)
+            implements Comparable<Event> {
+        public int compareTo(Event o) {
+            int c = Double.compare(time, o.time);
+            return c != 0 ? c : Long.compare(seq, o.seq);
+        }
+    }
+
+    private static final int MAX_DELTA_CYCLES = 1000;
+
+    private final Logic[] value;
+    private final List<List<Driver>> drivers = new ArrayList<>();
+    private final List<List<DigitalElement>> fanout = new ArrayList<>();
+    private final List<List<NetListener>> listeners = new ArrayList<>();
+    private final List<DigitalElement> elements = new ArrayList<>();
+    private final PriorityQueue<Event> queue = new PriorityQueue<>();
+    private double time;
+    private long seq;
+
+    public DigitalSimulator(int netCount) {
+        value = new Logic[netCount];
+        for (int i = 0; i < netCount; i++) {
+            drivers.add(new ArrayList<>());
+            fanout.add(new ArrayList<>());
+            listeners.add(new ArrayList<>());
+        }
+        Arrays.fill(value, Logic.Z);
+    }
+
+    public int netCount() { return value.length; }
+
+    public void add(DigitalElement e) {
+        elements.add(e);
+        for (int i = 0; i < e.outputs.length; i++) {
+            if (e.outputs[i] >= 0) drivers.get(e.outputs[i]).add(new Driver(e, i));
+        }
+        for (int net : e.inputs) {
+            if (net >= 0 && !fanout.get(net).contains(e)) fanout.get(net).add(e);
+        }
+    }
+
+    public void listen(int net, NetListener l) { listeners.get(net).add(l); }
+
+    /** Number of parts driving a net (used to warn about conflicting outputs). */
+    public int driverCount(int net) { return drivers.get(net).size(); }
+
+    public void reset() {
+        time = 0;
+        seq = 0;
+        queue.clear();
+        Arrays.fill(value, Logic.Z);
+        for (DigitalElement e : elements) {
+            e.clearOutputs();
+            e.reset();
+        }
+        for (DigitalElement e : elements) e.start(this);
+    }
+
+    public double time() { return time; }
+
+    public Logic value(int net) { return value[net]; }
+
+    /** Time of the next pending event, or +∞. */
+    public double nextEventTime() {
+        Event e = queue.peek();
+        return e == null ? Double.POSITIVE_INFINITY : e.time;
+    }
+
+    void schedule(DigitalElement e, int output, Logic v, double delay) {
+        if (e.scheduled[output] == v) return;
+        e.scheduled[output] = v;
+        queue.add(new Event(time + delay, seq++, e, output, v));
+    }
+
+    /** Asks for {@link DigitalElement#wake} to be called at time t. */
+    public void wakeAt(DigitalElement e, double t) {
+        queue.add(new Event(t, seq++, e, -1, null));
+    }
+
+    /** Re-evaluates a part after an outside change, such as a user toggling a switch. */
+    public void poke(DigitalElement e) { e.evaluate(this); }
+
+    /** Processes all events up to and including time t. */
+    public void runUntil(double t) throws SimulationException {
+        while (!queue.isEmpty() && queue.peek().time <= t) {
+            double now = queue.peek().time;
+            time = Math.max(time, now);
+            int cycles = 0;
+            while (!queue.isEmpty() && queue.peek().time <= now) {
+                if (++cycles > MAX_DELTA_CYCLES) {
+                    throw new SimulationException(
+                            "The logic never settles: parts keep changing each other with no delay.",
+                            "Break the feedback loop, or give a gate in the loop a delay greater than 0.",
+                            queue.peek().element.name());
+                }
+                deltaCycle(now);
+            }
+        }
+        time = Math.max(time, t);
+    }
+
+    private void deltaCycle(double now) {
+        Set<Integer> touched = new LinkedHashSet<>();
+        List<DigitalElement> wakes = new ArrayList<>();
+        while (!queue.isEmpty() && queue.peek().time <= now) {
+            Event ev = queue.poll();
+            if (ev.output < 0) {
+                wakes.add(ev.element);
+            } else {
+                ev.element.driven[ev.output] = ev.value;
+                touched.add(ev.element.outputs[ev.output]);
+            }
+        }
+        Set<DigitalElement> toEvaluate = new LinkedHashSet<>();
+        for (int net : touched) {
+            Logic v = Logic.Z;
+            for (Driver d : drivers.get(net)) v = Logic.resolve(v, d.element.driven[d.output]);
+            if (v != value[net]) {
+                value[net] = v;
+                toEvaluate.addAll(fanout.get(net));
+                for (NetListener l : listeners.get(net)) l.changed(now, v);
+            }
+        }
+        for (DigitalElement e : wakes) e.wake(this);
+        for (DigitalElement e : toEvaluate) e.evaluate(this);
+    }
+}

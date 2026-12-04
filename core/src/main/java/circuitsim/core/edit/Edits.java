@@ -1,0 +1,143 @@
+package circuitsim.core.edit;
+
+import circuitsim.core.model.Circuit;
+import circuitsim.core.model.Component;
+import circuitsim.core.model.Point;
+import circuitsim.core.model.Wire;
+import circuitsim.core.parts.PartDef;
+import circuitsim.core.parts.Parts;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.UnaryOperator;
+
+/** Editing operations on a circuit that keep existing connections intact. */
+public final class Edits {
+    private Edits() {}
+
+    /** Parts and wires copied to the clipboard. */
+    public record Clip(List<Component> components, List<Wire> wires) {
+        public Clip {
+            components = List.copyOf(components);
+            wires = List.copyOf(wires);
+        }
+
+        public boolean isEmpty() { return components.isEmpty() && wires.isEmpty(); }
+    }
+
+    /** Places a new part with default properties and returns it. */
+    public static Component place(Circuit c, String type, int x, int y, int rotation) {
+        PartDef def = Parts.get(type);
+        Component comp = new Component(c.nextId(def.prefix()), type, x, y, rotation, def.defaultProperties());
+        c.components().add(comp);
+        return comp;
+    }
+
+    /** Moves parts and wires; wires attached to moved pins stretch to follow them. */
+    public static void move(Circuit c, Set<String> componentIds, Set<Wire> wires, int dx, int dy) {
+        if (dx == 0 && dy == 0) return;
+        relocate(c, componentIds, wires, comp -> comp.withPosition(comp.x() + dx, comp.y() + dy), w -> w.translate(dx, dy));
+    }
+
+    /** Rotates each selected part a quarter turn clockwise around its own origin; connected wires follow. */
+    public static void rotate(Circuit c, Set<String> componentIds) {
+        relocate(c, componentIds, Set.of(), comp -> comp.withRotation(comp.rotation() + 1), UnaryOperator.identity());
+    }
+
+    private static void relocate(Circuit c, Set<String> ids, Set<Wire> selectedWires,
+                                 UnaryOperator<Component> change, UnaryOperator<Wire> wireChange) {
+        Map<Point, Point> pinMoves = new HashMap<>();
+        Set<Point> stationaryPins = new HashSet<>();
+        for (int i = 0; i < c.components().size(); i++) {
+            Component old = c.components().get(i);
+            PartDef def = Parts.get(old.type());
+            if (!ids.contains(old.id())) {
+                for (int p = 0; p < def.pins().size(); p++) stationaryPins.add(def.pinPosition(old, p));
+                continue;
+            }
+            Component moved = change.apply(old);
+            for (int p = 0; p < def.pins().size(); p++) {
+                pinMoves.putIfAbsent(def.pinPosition(old, p), def.pinPosition(moved, p));
+            }
+            c.components().set(i, moved);
+        }
+
+        List<Wire> result = new ArrayList<>();
+        List<Wire> stationaryWires = new ArrayList<>();
+        for (Wire w : c.wires()) {
+            if (selectedWires.contains(w)) {
+                result.add(wireChange.apply(w));
+                continue;
+            }
+            Point start = w.start(), end = w.end();
+            boolean moveStart = pinMoves.containsKey(start), moveEnd = pinMoves.containsKey(end);
+            if (!moveStart && !moveEnd) {
+                result.add(w);
+                stationaryWires.add(w);
+                continue;
+            }
+            if (moveStart && moveEnd) {
+                Point ds = delta(start, pinMoves.get(start)), de = delta(end, pinMoves.get(end));
+                if (ds.equals(de)) {
+                    // Both ends move together: shift the whole wire and keep its shape.
+                    result.add(w.translate(ds.x(), ds.y()));
+                    continue;
+                }
+            }
+            List<Point> pts = new ArrayList<>(w.points());
+            if (moveStart) {
+                pts.set(0, pinMoves.get(start));
+            }
+            if (moveEnd) {
+                pts.set(pts.size() - 1, pinMoves.get(end));
+            }
+            Wire routed = Wire.route(pts);
+            if (routed != null) result.add(routed);
+        }
+        // A moved pin that touched a part or the middle of a wire gets a new wire to keep the connection.
+        for (Map.Entry<Point, Point> m : pinMoves.entrySet()) {
+            Point from = m.getKey(), to = m.getValue();
+            if (from.equals(to)) continue;
+            boolean touches = stationaryPins.contains(from)
+                    || stationaryWires.stream().anyMatch(w -> w.contains(from));
+            if (touches) {
+                Wire bridge = Wire.route(List.of(from, to));
+                if (bridge != null) result.add(bridge);
+            }
+        }
+        c.wires().clear();
+        c.wires().addAll(result);
+    }
+
+    private static Point delta(Point from, Point to) { return new Point(to.x() - from.x(), to.y() - from.y()); }
+
+    public static void delete(Circuit c, Set<String> componentIds, Set<Wire> wires) {
+        c.components().removeIf(comp -> componentIds.contains(comp.id()));
+        c.wires().removeIf(wires::contains);
+    }
+
+    public static Clip copy(Circuit c, Set<String> componentIds, Set<Wire> wires) {
+        return new Clip(c.components().stream().filter(comp -> componentIds.contains(comp.id())).toList(),
+                c.wires().stream().filter(wires::contains).toList());
+    }
+
+    /**
+     * Pastes a copy shifted by (dx, dy) with fresh ids.
+     * @return ids of the pasted parts (the pasted wires are the last {@code clip.wires().size()} wires)
+     */
+    public static Set<String> paste(Circuit c, Clip clip, int dx, int dy) {
+        Set<String> ids = new LinkedHashSet<>();
+        for (Component comp : clip.components()) {
+            String id = c.nextId(Parts.get(comp.type()).prefix());
+            c.components().add(comp.withId(id).withPosition(comp.x() + dx, comp.y() + dy));
+            ids.add(id);
+        }
+        for (Wire w : clip.wires()) c.wires().add(w.translate(dx, dy));
+        return ids;
+    }
+}

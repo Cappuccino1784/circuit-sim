@@ -1,0 +1,17 @@
+package circuitsim.core.model;
+
+/**
+ * @param timeStep    analog time step in seconds
+ * @param stopTime    the simulation pauses at this time; 0 runs until paused
+ * @param speed       simulated seconds per real second while running
+ * @param trapezoidal trapezoidal integration (true) or backward Euler (false)
+ */
+public record SimulationSettings(double timeStep, double stopTime, double speed, boolean trapezoidal) {
+    public static final SimulationSettings DEFAULT = new SimulationSettings(10e-6, 0, 10e-3, true);
+
+    public SimulationSettings {
+        if (!(timeStep > 0)) throw new IllegalArgumentException("The time step must be greater than 0.");
+        if (!(stopTime >= 0)) throw new IllegalArgumentException("The stop time must not be negative.");
+        if (!(speed > 0)) throw new IllegalArgumentException("The speed must be greater than 0.");
+    }
+}
