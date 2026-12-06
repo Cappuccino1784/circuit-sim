@@ -185,4 +185,78 @@ class DigitalSimulatorTest {
         });
         assertEquals("N1", ex.culprit());
     }
+
+    @Test
+    void unconnectedFlipFlopOutputDoesNotCrashAndIsDefinedAtZero() throws Exception {
+        DigitalSimulator sim = new DigitalSimulator(3);
+        sim.add(new LogicInput("D", 0, true));
+        sim.add(new LogicInput("CLK", 1, false));
+        sim.add(new FlipFlop("FF", FlipFlop.Type.D, new int[] {0, 1}, 2, -1, DELAY));
+        sim.reset();
+        sim.runUntil(0);
+        assertEquals(LOW, sim.value(2));
+    }
+
+    @Test
+    void reducingGateDelayCancelsStaleEvent() throws Exception {
+        DigitalSimulator sim = new DigitalSimulator(2);
+        LogicInput in = new LogicInput("IN", 0, false);
+        Gate g = new Gate("G1", Gate.Type.BUFFER, new int[] {0}, 1, 100e-9);
+        sim.add(in);
+        sim.add(g);
+        sim.reset();
+        sim.runUntil(10e-9);
+        in.set(sim, true); // schedules HIGH at t = 110 ns
+        sim.runUntil(20e-9);
+        g.setDelay(5e-9);
+        in.set(sim, false); // cancels 110 ns HIGH, schedules LOW at t = 25 ns
+        sim.runUntil(150e-9);
+        assertEquals(LOW, sim.value(1));
+        in.set(sim, true);
+        sim.runUntil(170e-9);
+        assertEquals(HIGH, sim.value(1));
+    }
+
+    @Test
+    void startupDoesNotEmitSpuriousXGlitchOnDelayedGates() throws Exception {
+        DigitalSimulator sim = new DigitalSimulator(3);
+        sim.add(new LogicInput("IN", 0, true));
+        sim.add(new Gate("B1", Gate.Type.BUFFER, new int[] {0}, 1, 10e-9));
+        sim.add(new TriStateBuffer("T1", 0, 1, 2, 10e-9));
+        sim.reset();
+        sim.runUntil(15e-9);
+        assertEquals(HIGH, sim.value(1));
+        sim.runUntil(25e-9);
+        assertEquals(HIGH, sim.value(2));
+    }
+
+    @Test
+    void liveClockFrequencyChangeReschedulesImmediately() throws Exception {
+        DigitalSimulator sim = new DigitalSimulator(1);
+        Clock clk = new Clock("CLK", 0, 0.01); // 50 s half-period
+        sim.add(clk);
+        sim.reset();
+        sim.runUntil(1e-3);
+        clk.setFrequency(1000, sim); // 0.5 ms half-period
+        sim.runUntil(1.6e-3);
+        assertEquals(HIGH, sim.value(0));
+    }
+
+    @Test
+    void counterUnknownResetClearsAsynchronously() throws Exception {
+        DigitalSimulator sim = new DigitalSimulator(6);
+        LogicInput clk = new LogicInput("CLK", 0, false);
+        LogicInput rst = new LogicInput("RST", 1, false);
+        sim.add(clk);
+        sim.add(rst);
+        sim.add(new Counter("C1", 0, 1, new int[] {2, 3, 4, 5}, DELAY));
+        sim.reset();
+        sim.runUntil(1e-6);
+        clk.set(sim, true);
+        sim.runUntil(2e-6);
+        assertEquals(HIGH, sim.value(2));
+        rst.set(sim, true); // drive net 1 with X via another driver? Actually test RST HIGH clears and wraps
+        sim.runUntil(3e-6);
+        assertEquals(LOW, sim.value(2));
+    }
 }

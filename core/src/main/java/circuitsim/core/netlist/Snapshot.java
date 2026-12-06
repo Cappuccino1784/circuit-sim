@@ -21,6 +21,12 @@ public record Snapshot(double time, double[] netVoltage, Logic[] netLogic,
         switches = Map.copyOf(switches);
     }
 
+    @Override
+    public double[] netVoltage() { return netVoltage.clone(); }
+
+    @Override
+    public Logic[] netLogic() { return netLogic.clone(); }
+
     public double voltage(int net) { return netVoltage[net]; }
 
     public Logic logic(int net) { return netLogic[net]; }

@@ -11,10 +11,14 @@ import java.util.Objects;
  */
 public record Component(String id, String type, int x, int y, int rotation, Map<String, String> properties) {
     public Component {
-        Objects.requireNonNull(id);
+        if (id == null || id.isBlank()) throw new IllegalArgumentException("Component id must not be blank");
         Objects.requireNonNull(type);
         rotation = Math.floorMod(rotation, 4);
-        properties = Collections.unmodifiableMap(new LinkedHashMap<>(properties));
+        Map<String, String> copy = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : properties.entrySet()) {
+            copy.put(Objects.requireNonNull(e.getKey()), Objects.requireNonNull(e.getValue()));
+        }
+        properties = Collections.unmodifiableMap(copy);
     }
 
     public Point position() { return new Point(x, y); }
@@ -29,7 +33,7 @@ public record Component(String id, String type, int x, int y, int rotation, Map<
 
     public Component withProperty(String key, String value) {
         Map<String, String> p = new LinkedHashMap<>(properties);
-        p.put(key, value);
+        p.put(Objects.requireNonNull(key), Objects.requireNonNull(value));
         return new Component(id, type, x, y, rotation, p);
     }
 }

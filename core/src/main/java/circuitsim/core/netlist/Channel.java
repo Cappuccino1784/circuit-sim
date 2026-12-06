@@ -1,5 +1,7 @@
 package circuitsim.core.netlist;
 
+import circuitsim.engine.digital.Logic;
+
 /**
  * A measured signal shown on the oscilloscope (analog) or logic analyzer (digital).
  *
@@ -11,7 +13,7 @@ public record Channel(String componentId, boolean digital, int net, String unit)
     public double read(Snapshot s) {
         if (digital) {
             var v = s.logic(net);
-            return v == null ? 3 : v.ordinal();
+            return v == null ? Logic.Z.ordinal() : v.ordinal();
         }
         return net >= 0 ? s.voltage(net) : s.current(componentId);
     }

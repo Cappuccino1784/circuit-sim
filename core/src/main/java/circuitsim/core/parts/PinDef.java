@@ -5,7 +5,7 @@ import circuitsim.core.model.Point;
 /** A connection point of a part, relative to the part's origin before rotation. */
 public record PinDef(String name, int x, int y, Kind kind) {
     public enum Kind {
-        ANALOG, DIGITAL_IN, DIGITAL_OUT;
+        ANALOG, DIGITAL_IN, DIGITAL_OUT, DIGITAL_TRISTATE;
 
         public boolean isDigital() { return this != ANALOG; }
     }
@@ -17,4 +17,6 @@ public record PinDef(String name, int x, int y, Kind kind) {
     static PinDef in(String name, int x, int y) { return new PinDef(name, x, y, Kind.DIGITAL_IN); }
 
     static PinDef out(String name, int x, int y) { return new PinDef(name, x, y, Kind.DIGITAL_OUT); }
+
+    static PinDef tristateOut(String name, int x, int y) { return new PinDef(name, x, y, Kind.DIGITAL_TRISTATE); }
 }

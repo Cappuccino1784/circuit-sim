@@ -13,6 +13,8 @@ public abstract class DigitalElement {
     private double delay;
     final Logic[] scheduled;
     final Logic[] driven;
+    final long[] pendingSeq;
+    long pendingWakeSeq;
 
     protected DigitalElement(String name, int[] inputs, int[] outputs, double delay) {
         this.name = name;
@@ -20,6 +22,7 @@ public abstract class DigitalElement {
         this.outputs = outputs.clone();
         this.scheduled = new Logic[outputs.length];
         this.driven = new Logic[outputs.length];
+        this.pendingSeq = new long[outputs.length];
         setDelay(delay);
         clearOutputs();
     }
@@ -29,14 +32,18 @@ public abstract class DigitalElement {
     public double delay() { return delay; }
 
     public void setDelay(double delay) {
-        if (!(delay >= 0)) throw new IllegalArgumentException("Delay must not be negative");
+        if (!(delay >= 0) || !Double.isFinite(delay)) throw new IllegalArgumentException("Delay must not be negative");
         this.delay = delay;
     }
 
     final void clearOutputs() {
         Arrays.fill(scheduled, Logic.Z);
         Arrays.fill(driven, Logic.Z);
+        Arrays.fill(pendingSeq, 0L);
+        pendingWakeSeq = 0L;
     }
+
+    boolean isCombinational() { return false; }
 
     /** Recomputes outputs from inputs. */
     protected abstract void evaluate(DigitalSimulator sim);
@@ -57,6 +64,10 @@ public abstract class DigitalElement {
 
     protected final void out(DigitalSimulator sim, int i, Logic v) {
         sim.schedule(this, i, v, delay);
+    }
+
+    protected final void outImmediate(DigitalSimulator sim, int i, Logic v) {
+        sim.schedule(this, i, v, 0);
     }
 
     /** The value this element currently drives on output i. */

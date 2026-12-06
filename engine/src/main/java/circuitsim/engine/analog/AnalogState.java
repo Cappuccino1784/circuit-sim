@@ -9,6 +9,8 @@ public final class AnalogState {
     boolean trapezoidal;
     double sourceScale = 1;
     boolean limited;
+    int iteration;
+    double stepStart;
     double[] x;
     double[] prev;
 
@@ -32,6 +34,12 @@ public final class AnalogState {
 
     /** Factor applied to independent sources (used for source stepping in DC). */
     public double sourceScale() { return sourceScale; }
+
+    /** Current Newton iteration index (0-based) within the active solve attempt. */
+    public int iteration() { return iteration; }
+
+    /** Time at the start of the active transient step (seconds). */
+    public double stepStart() { return stepStart; }
 
     /** Voltage of a node in the current Newton guess. */
     public double v(int node) { return node == 0 ? 0 : x[node - 1]; }

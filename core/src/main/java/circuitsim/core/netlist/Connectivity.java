@@ -67,6 +67,7 @@ public final class Connectivity {
         }
         for (Map.Entry<Point, List<Integer>> e : pinsAt.entrySet()) {
             if (directions.containsKey(e.getKey())) directions.merge(e.getKey(), e.getValue().size(), Integer::sum);
+            else if (e.getValue().size() >= 3) junctions.add(e.getKey());
         }
         for (Map.Entry<Point, Integer> e : directions.entrySet()) {
             if (e.getValue() >= 3) junctions.add(e.getKey());
@@ -76,13 +77,14 @@ public final class Connectivity {
         for (int i = 0; i < nPins + wires.size(); i++) rootToNet.computeIfAbsent(uf.find(i), k -> rootToNet.size());
         netCount = rootToNet.size();
         for (int i = 0; i < netCount; i++) netPins.add(new ArrayList<>());
-        int[] itemsInNet = new int[netCount];
-        for (int i = 0; i < nPins + wires.size(); i++) itemsInNet[rootToNet.get(uf.find(i))]++;
         for (int i = 0; i < nPins; i++) {
             int net = rootToNet.get(uf.find(i));
             pinNet.put(pins.get(i), net);
             netPins.get(net).add(pins.get(i));
-            if (itemsInNet[net] == 1) unconnected.add(pins.get(i));
+        }
+        for (int i = 0; i < nPins; i++) {
+            int net = pinNet.get(pins.get(i));
+            if (netPins.get(net).size() <= 1) unconnected.add(pins.get(i));
         }
         wireNet = new int[wires.size()];
         for (int w = 0; w < wires.size(); w++) wireNet[w] = rootToNet.get(uf.find(nPins + w));

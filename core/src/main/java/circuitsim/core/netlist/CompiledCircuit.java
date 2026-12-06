@@ -5,6 +5,7 @@ import circuitsim.core.model.SimulationSettings;
 import circuitsim.core.parts.Binding;
 import circuitsim.core.parts.PartDef;
 import circuitsim.core.parts.Parts;
+import circuitsim.core.parts.PropertyDef;
 import circuitsim.engine.SimulationException;
 import circuitsim.engine.Simulator;
 import circuitsim.engine.analog.AnalogElement;
@@ -23,18 +24,21 @@ public final class CompiledCircuit {
     private final int[] analogNode;
     private final int[] digitalNet;
     private final Map<String, Binding> bindings;
+    private final Map<String, String> partTypes;
     private final List<Channel> scopeChannels;
     private final List<Channel> logicChannels;
     private final SimulationSettings settings;
 
     CompiledCircuit(Simulator simulator, Connectivity connectivity, int[] analogNode, int[] digitalNet,
-                    Map<String, Binding> bindings, List<Channel> scopeChannels, List<Channel> logicChannels,
+                    Map<String, Binding> bindings, Map<String, String> partTypes,
+                    List<Channel> scopeChannels, List<Channel> logicChannels,
                     SimulationSettings settings) {
         this.simulator = simulator;
         this.connectivity = connectivity;
         this.analogNode = analogNode;
         this.digitalNet = digitalNet;
         this.bindings = new LinkedHashMap<>(bindings);
+        this.partTypes = new LinkedHashMap<>(partTypes);
         this.scopeChannels = List.copyOf(scopeChannels);
         this.logicChannels = List.copyOf(logicChannels);
         this.settings = settings;
@@ -88,9 +92,14 @@ public final class CompiledCircuit {
      */
     public boolean update(Component updated) {
         Binding b = bindings.get(updated.id());
-        if (b == null) return false;
+        if (b == null || !updated.type().equals(partTypes.get(updated.id()))) return false;
         PartDef def = Parts.get(updated.type());
+        for (PropertyDef p : def.properties()) {
+            String value = updated.properties().getOrDefault(p.key(), p.defaultValue());
+            if (p.validate(value) != null) return false;
+        }
         try {
+            if (CircuitCompiler.validateCrossProperties(def, updated) != null) return false;
             return b.update(new CircuitCompiler.PropertyReader(def, updated), simulator);
         } catch (IllegalArgumentException e) {
             return false;
@@ -103,7 +112,8 @@ public final class CompiledCircuit {
         Logic[] logic = new Logic[n];
         Arrays.fill(volts, Double.NaN);
         for (int net = 0; net < n; net++) {
-            if (analogNode[net] >= 0 && simulator.analog() != null) volts[net] = simulator.analog().voltage(analogNode[net]);
+            if (analogNode[net] == 0) volts[net] = 0.0;
+            else if (analogNode[net] > 0 && simulator.analog() != null) volts[net] = simulator.analog().voltage(analogNode[net]);
             if (digitalNet[net] >= 0) logic[net] = simulator.digital().value(digitalNet[net]);
         }
         Map<String, Double> currents = new HashMap<>();

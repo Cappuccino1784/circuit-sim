@@ -25,6 +25,12 @@ class ValuesTest {
         assertEquals(1, Values.parse("1F"), 0);
         assertEquals(1.5e-3, Values.parse("1.5e-3"), 1e-15);
         assertEquals(47, Values.parse(" 47 Ω "), 1e-12);
+        assertEquals(47, Values.parse("47\u2126"), 1e-12);
+        assertEquals(100e-6, Values.parse("100\u03BCF"), 1e-18);
+        assertEquals(100e-6, Values.parse("100uf"), 1e-18);
+        assertEquals(5, Values.parse("5v"), 1e-12);
+        assertEquals(0.01, Values.parse("10ma"), 1e-12);
+        assertEquals(100, Values.parse("100ohm"), 1e-9);
     }
 
     @Test
@@ -44,6 +50,8 @@ class ValuesTest {
         assertNotNull(r.validate("abc"));
         assertNull(Parts.get("square-voltage").property("duty").validate("0.25"));
         assertNotNull(Parts.get("square-voltage").property("duty").validate("2"));
+        assertNull(Parts.get("led").property("color").validate(" red "));
+        assertNotNull(r.validate(null));
     }
 
     @Test
@@ -52,6 +60,11 @@ class ValuesTest {
         assertEquals("-12.0 mA", Values.format(-0.012, "A"));
         assertEquals("100 µF", Values.format(100e-6, "F"));
         assertEquals("0 V", Values.format(0, "V"));
+        assertEquals("0", Values.format(0, ""));
         assertEquals("—", Values.format(Double.NaN, "V"));
+        assertEquals("∞", Values.format(Double.POSITIVE_INFINITY, "V"));
+        assertEquals("-∞", Values.format(Double.NEGATIVE_INFINITY, "V"));
+        assertEquals("1.00 kΩ", Values.format(999.6, "Ω"));
+        assertEquals("1.00 V", Values.format(0.9996, "V"));
     }
 }

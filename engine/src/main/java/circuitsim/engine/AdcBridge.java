@@ -21,7 +21,9 @@ public class AdcBridge extends DigitalElement {
     }
 
     public final void setThresholds(double vLow, double vHigh) {
-        if (!(vHigh > vLow)) throw new IllegalArgumentException("High threshold must be above low threshold");
+        if (!Double.isFinite(vLow) || !Double.isFinite(vHigh) || !(vHigh > vLow)) {
+            throw new IllegalArgumentException("High threshold must be above low threshold");
+        }
         this.vLow = vLow;
         this.vHigh = vHigh;
     }
