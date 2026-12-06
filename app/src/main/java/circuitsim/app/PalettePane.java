@@ -13,6 +13,7 @@ import javafx.scene.control.Tooltip;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.Dragboard;
 import javafx.scene.input.KeyCode;
+import javafx.scene.input.MouseButton;
 import javafx.scene.input.TransferMode;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
@@ -65,11 +66,10 @@ final class PalettePane extends VBox {
                     db.setContent(content);
                     e.consume();
                 });
+                setOnMouseClicked(e -> {
+                    if (e.getButton() == MouseButton.PRIMARY && e.isStillSincePress()) onPick.accept(item.id());
+                });
             }
-        });
-        list.setOnMouseClicked(e -> {
-            PartDef d = list.getSelectionModel().getSelectedItem();
-            if (d != null && e.isStillSincePress()) onPick.accept(d.id());
         });
         list.setOnKeyPressed(e -> {
             PartDef d = list.getSelectionModel().getSelectedItem();

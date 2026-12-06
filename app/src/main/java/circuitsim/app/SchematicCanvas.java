@@ -68,6 +68,8 @@ final class SchematicCanvas extends Pane {
 
     private Circuit dragBase;
     private Point dragStart;
+    private int lastDragDx;
+    private int lastDragDy;
     private boolean dragging;
     private Set<String> dragParts = Set.of();
     private Set<Wire> dragWires = Set.of();
@@ -77,6 +79,7 @@ final class SchematicCanvas extends Pane {
     private double panMouseX;
     private double panMouseY;
     private boolean panning;
+    private MouseButton panButton;
 
     private Set<String> highlighted = Set.of();
     private boolean showVoltages = true;
@@ -175,6 +178,7 @@ final class SchematicCanvas extends Pane {
 
     /** Fits the whole circuit in view. */
     void fit() {
+        if (getWidth() <= 0 || getHeight() <= 0) return;
         double[] b = circuitBounds(doc.circuit());
         if (b == null) {
             zoom = 1.25;
@@ -315,8 +319,11 @@ final class SchematicCanvas extends Pane {
         }
         Set<String> parts = doc.selectedParts();
         if (parts.isEmpty()) return;
+        Set<Wire> wires = doc.selectedWires();
         doc.edit(c -> Edits.rotate(c, parts));
-        doc.select(parts, Set.of());
+        Set<Wire> remaining = new LinkedHashSet<>(doc.circuit().wires());
+        remaining.retainAll(wires);
+        doc.select(parts, remaining);
     }
 
     private void moveSelection(int dx, int dy) {
@@ -363,7 +370,15 @@ final class SchematicCanvas extends Pane {
 
     /** Cancels any wire, placement or drag in progress. */
     boolean cancelOperation() {
-        boolean any = wirePoints != null || tool != Tool.SELECT || band != null;
+        boolean any = wirePoints != null || tool != Tool.SELECT || band != null || dragBase != null || panning;
+        if (dragBase != null) {
+            doc.preview(dragBase);
+            dragBase = null;
+        }
+        dragging = false;
+        pendingToggle = null;
+        panning = false;
+        panButton = null;
         wirePoints = null;
         wireByDrag = false;
         band = null;
@@ -389,20 +404,28 @@ final class SchematicCanvas extends Pane {
                 return;
             }
             panning = true;
+            panButton = e.getButton();
             panMouseX = e.getX();
             panMouseY = e.getY();
             setCursor(Cursor.MOVE);
             return;
         }
+        if (tool == Tool.WIRE && e.getButton() == MouseButton.SECONDARY) {
+            if (wirePoints != null) finishWire();
+            else {
+                cancelOperation();
+                redraw();
+            }
+            return;
+        }
+        if (e.getButton() != MouseButton.PRIMARY) return;
         switch (tool) {
             case PLACE -> {
                 placePart(placeType, gp, placeRotation);
                 if (!e.isShiftDown()) cancelOperation();
             }
             case WIRE -> {
-                if (e.getButton() == MouseButton.SECONDARY) {
-                    finishWire();
-                } else if (wirePoints == null) {
+                if (wirePoints == null) {
                     wirePoints = new ArrayList<>(List.of(gp));
                 } else {
                     addRoute(gp);
@@ -415,23 +438,30 @@ final class SchematicCanvas extends Pane {
     }
 
     private void pressSelect(MouseEvent e, double wx, double wy, Point gp) {
-        Component hit = hitComponent(wx, wy);
-        boolean toggleable = hit != null && (hit.type().equals("switch") || hit.type().equals("logic-switch"));
-        Point pin = toggleable ? null : pinNear(wx, wy);
+        Point pin = pinNear(wx, wy);
         if (pin != null) {
             wirePoints = new ArrayList<>(List.of(pin));
             wireByDrag = true;
             return;
         }
+        Component hit = hitComponent(wx, wy);
+        boolean toggleable = hit != null && (hit.type().equals("switch") || hit.type().equals("logic-switch"));
         pendingToggle = toggleable && !e.isShiftDown() ? hit : null;
         Wire wireHit = hit == null ? hitWire(wx, wy) : null;
         if (hit != null || wireHit != null) {
             Set<String> parts = new LinkedHashSet<>(doc.selectedParts());
             Set<Wire> wires = new LinkedHashSet<>(doc.selectedWires());
             boolean selected = hit != null ? parts.contains(hit.id()) : wires.contains(wireHit);
+            boolean deselected = false;
             if (e.isShiftDown()) {
-                if (hit != null && !parts.remove(hit.id())) parts.add(hit.id());
-                if (wireHit != null && !wires.remove(wireHit)) wires.add(wireHit);
+                if (hit != null) {
+                    if (parts.remove(hit.id())) deselected = true;
+                    else parts.add(hit.id());
+                }
+                if (wireHit != null) {
+                    if (wires.remove(wireHit)) deselected = true;
+                    else wires.add(wireHit);
+                }
             } else if (!selected) {
                 parts.clear();
                 wires.clear();
@@ -439,11 +469,15 @@ final class SchematicCanvas extends Pane {
                 else wires.add(wireHit);
             }
             doc.select(parts, wires);
-            dragBase = doc.circuit().copy();
-            dragStart = gp;
-            dragging = false;
-            dragParts = parts;
-            dragWires = wires;
+            if (!deselected && (!parts.isEmpty() || !wires.isEmpty())) {
+                dragBase = doc.circuit().copy();
+                dragStart = gp;
+                lastDragDx = 0;
+                lastDragDy = 0;
+                dragging = false;
+                dragParts = parts;
+                dragWires = wires;
+            }
         } else {
             if (!e.isShiftDown()) doc.clearSelection();
             band = new double[] {e.getX(), e.getY(), e.getX(), e.getY()};
@@ -467,9 +501,16 @@ final class SchematicCanvas extends Pane {
         }
         if (dragBase != null) {
             int dx = gp.x() - dragStart.x(), dy = gp.y() - dragStart.y();
-            if (dx == 0 && dy == 0 && !dragging) return;
+            if (dx == lastDragDx && dy == lastDragDy) return;
+            lastDragDx = dx;
+            lastDragDy = dy;
             dragging = true;
             pendingToggle = null;
+            if (dx == 0 && dy == 0) {
+                doc.preview(dragBase);
+                doc.select(dragParts, dragWires);
+                return;
+            }
             Circuit work = dragBase.copy();
             Edits.move(work, dragParts, dragWires, dx, dy);
             doc.preview(work);
@@ -488,10 +529,14 @@ final class SchematicCanvas extends Pane {
     private void released(MouseEvent e) {
         Point gp = snap(e.getX(), e.getY());
         if (panning) {
-            panning = false;
-            setCursor(tool == Tool.SELECT ? Cursor.DEFAULT : Cursor.CROSSHAIR);
+            if (e.getButton() == panButton || panButton == null) {
+                panning = false;
+                panButton = null;
+                setCursor(tool == Tool.SELECT ? Cursor.DEFAULT : Cursor.CROSSHAIR);
+            }
             return;
         }
+        if (e.getButton() != MouseButton.PRIMARY) return;
         if (wirePoints != null && wireByDrag) {
             if (!gp.equals(wirePoints.getFirst())) {
                 addRoute(gp);
@@ -508,10 +553,16 @@ final class SchematicCanvas extends Pane {
             return;
         }
         if (dragBase != null) {
-            if (dragging) doc.commit(dragBase);
-            else if (pendingToggle != null) toggle(pendingToggle);
+            if (dragging && (lastDragDx != 0 || lastDragDy != 0)) {
+                doc.commit(dragBase);
+            } else {
+                if (dragging) doc.preview(dragBase);
+                if (pendingToggle != null) toggle(pendingToggle);
+            }
             dragBase = null;
             dragging = false;
+            lastDragDx = 0;
+            lastDragDy = 0;
             pendingToggle = null;
         }
         if (band != null) {
@@ -604,8 +655,16 @@ final class SchematicCanvas extends Pane {
                 return describeNet(cc, s, net);
             }
             if (c != null) {
-                double i = s.current(c.id());
                 String text = c.id() + " — " + Parts.get(c.type()).name();
+                if (c.type().equals(Parts.VOLTAGE_PROBE)) {
+                    int net = cc.connectivity().netOf(c.id(), 0);
+                    return text + ": " + Values.format(s.voltage(net), "V");
+                }
+                if (c.type().equals(Parts.LOGIC_PROBE) || c.type().equals(Parts.LAMP)) {
+                    Logic l = s.logic(cc.connectivity().netOf(c.id(), 0));
+                    return l == null ? text : text + ": logic " + l.symbol();
+                }
+                double i = s.current(c.id());
                 return Double.isNaN(i) ? text : text + ", current " + Values.format(i, "A");
             }
         }
@@ -648,9 +707,11 @@ final class SchematicCanvas extends Pane {
     WritableImage renderImage() {
         double[] b = circuitBounds(doc.circuit());
         if (b == null) b = new double[] {0, 0, 10, 10};
-        double z = 2.0, s = z * GRID;
-        double w = (b[2] - b[0] + 6) * s, h = (b[3] - b[1] + 6) * s;
-        Canvas off = new Canvas(Math.min(w, 8000), Math.min(h, 8000));
+        double maxDim = 4096.0;
+        double worldW = Math.max(1, b[2] - b[0] + 6), worldH = Math.max(1, b[3] - b[1] + 6);
+        double z = Math.min(2.0, Math.min(maxDim / (worldW * GRID), maxDim / (worldH * GRID)));
+        double s = z * GRID;
+        Canvas off = new Canvas(Math.max(1, Math.ceil(worldW * s)), Math.max(1, Math.ceil(worldH * s)));
         paint(off.getGraphicsContext2D(), off.getWidth(), off.getHeight(), z, (3 - b[0]) * s, (3 - b[1]) * s, false);
         return off.snapshot(null, null);
     }
@@ -665,13 +726,18 @@ final class SchematicCanvas extends Pane {
         CompiledCircuit cc = liveCircuit();
         Snapshot snap = cc == null ? null : sim.latest();
 
-        if (interactive && s >= 6) {
+        if (interactive && s >= 5) {
             g.setFill(GRID_DOT);
-            int gx0 = (int) Math.floor(-panX / s), gx1 = (int) Math.ceil((width - panX) / s);
-            int gy0 = (int) Math.floor(-panY / s), gy1 = (int) Math.ceil((height - panY) / s);
+            int step = s < 10 ? 2 : 1;
+            int gx0 = Math.floorDiv((int) Math.floor(-panX / s), step) * step;
+            int gx1 = (int) Math.ceil((width - panX) / s);
+            int gy0 = Math.floorDiv((int) Math.floor(-panY / s), step) * step;
+            int gy1 = (int) Math.ceil((height - panY) / s);
             double dot = Math.max(1, zoom * 1.2);
-            for (int gx = gx0; gx <= gx1; gx++) {
-                for (int gy = gy0; gy <= gy1; gy++) g.fillRect(gx * s + panX - dot / 2, gy * s + panY - dot / 2, dot, dot);
+            for (int gx = gx0; gx <= gx1; gx += step) {
+                for (int gy = gy0; gy <= gy1; gy += step) {
+                    g.fillRect(gx * s + panX - dot / 2, gy * s + panY - dot / 2, dot, dot);
+                }
             }
         }
 
@@ -822,7 +888,8 @@ final class SchematicCanvas extends Pane {
     private void drawNodeVoltages(GraphicsContext g, CompiledCircuit cc, Snapshot snap, double s, double panX, double panY) {
         Set<Integer> done = new HashSet<>();
         List<Wire> wires = doc.circuit().wires();
-        g.setFont(Font.font(Math.max(9, 0.65 * s)));
+        double fontSize = Math.max(9, 0.65 * s);
+        g.setFont(Font.font(fontSize));
         g.setTextAlign(TextAlignment.LEFT);
         g.setTextBaseline(VPos.BOTTOM);
         for (int i = 0; i < wires.size(); i++) {
@@ -831,8 +898,10 @@ final class SchematicCanvas extends Pane {
             Point a = wires.get(i).points().get(0), b = wires.get(i).points().get(1);
             double x = (a.x() + b.x()) / 2.0 * s + panX + 3, y = (a.y() + b.y()) / 2.0 * s + panY - 2;
             String text = Values.format(snap.voltage(net), "V");
+            double boxH = fontSize * 1.25;
+            double boxW = text.length() * fontSize * 0.62 + 4;
             g.setFill(Color.rgb(255, 255, 255, 0.8));
-            g.fillRect(x - 1, y - 0.75 * s, text.length() * 0.42 * s, 0.75 * s);
+            g.fillRect(x - 2, y - boxH, boxW, boxH);
             g.setFill(Color.web("#6b4fbb"));
             g.fillText(text, x, y);
         }

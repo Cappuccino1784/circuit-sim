@@ -129,4 +129,36 @@ class EditingTest {
         assertEquals("2k", changed.property("resistance"));
         assertEquals(null, r.property("resistance"));
     }
+
+    @Test
+    void movingPinOffPassingWireDoesNotShortIt() {
+        Circuit c = new Circuit();
+        c.wires().add(Wire.route(List.of(new Point(0, 0), new Point(10, 0))));
+        Edits.place(c, "resistor", 4, 0, 1); // pins at (4,0) and (4,4); passing wire crosses (4,0) with no vertex
+        assertFalse(Connectivity.of(c).netOf("R1", 0) == Connectivity.of(c).netOfWire(0));
+        Edits.move(c, Set.of("R1"), Set.of(), 2, 0);
+        assertFalse(Connectivity.of(c).netOf("R1", 0) == Connectivity.of(c).netOfWire(0));
+    }
+
+    @Test
+    void movingPartKeepsTJunctionConnected() {
+        Circuit c = new Circuit();
+        Edits.place(c, "resistor", 0, 0, 0);   // R1: (0,0)-(4,0)
+        Edits.place(c, "resistor", 10, 0, 0);  // R2: (10,0)-(14,0)
+        Edits.place(c, "resistor", 7, 4, 0);   // R3: (7,4)-(11,4)
+        c.wires().add(Wire.route(List.of(new Point(4, 0), new Point(10, 0))));
+        c.wires().add(Wire.route(List.of(new Point(7, 0), new Point(7, 4)))); // T-junction at (7,0)
+        Edits.move(c, Set.of("R1"), Set.of(), 0, 2);
+        assertTrue(connected(c, "R1", 1, "R2", 0));
+        assertTrue(connected(c, "R1", 1, "R3", 0));
+    }
+
+    @Test
+    void coRotatingTouchingPartsKeepsThemConnected() {
+        Circuit c = new Circuit();
+        Edits.place(c, "resistor", 0, 0, 0); // (0,0)-(4,0)
+        Edits.place(c, "resistor", 4, 0, 0); // (4,0)-(8,0), touching at (4,0)
+        Edits.rotate(c, Set.of("R1", "R2"));
+        assertTrue(connected(c, "R1", 1, "R2", 0));
+    }
 }

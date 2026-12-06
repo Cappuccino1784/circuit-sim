@@ -36,6 +36,9 @@ public final class DigitalSimulator {
     private final PriorityQueue<Event> queue = new PriorityQueue<>();
     private double time;
     private long seq;
+    private long changeCount;
+    private boolean needsInit;
+    private boolean zeroDelayMode;
 
     public DigitalSimulator(int netCount) {
         value = new Logic[netCount];
@@ -67,14 +70,21 @@ public final class DigitalSimulator {
     public void reset() {
         time = 0;
         seq = 0;
+        changeCount = 0;
+        needsInit = true;
+        zeroDelayMode = false;
         queue.clear();
         Arrays.fill(value, Logic.Z);
         for (DigitalElement e : elements) {
             e.clearOutputs();
             e.reset();
         }
-        for (DigitalElement e : elements) e.start(this);
+        for (DigitalElement e : elements) {
+            if (!e.isCombinational()) e.start(this);
+        }
     }
+
+    public long changeCount() { return changeCount; }
 
     public double time() { return time; }
 
@@ -89,46 +99,78 @@ public final class DigitalSimulator {
     void schedule(DigitalElement e, int output, Logic v, double delay) {
         if (e.scheduled[output] == v) return;
         e.scheduled[output] = v;
-        queue.add(new Event(time + delay, seq++, e, output, v));
+        long s = ++seq;
+        e.pendingSeq[output] = s;
+        if (e.driven[output] == v) return;
+        double d = zeroDelayMode ? 0 : delay;
+        queue.add(new Event(time + d, s, e, output, v));
     }
 
     /** Asks for {@link DigitalElement#wake} to be called at time t. */
     public void wakeAt(DigitalElement e, double t) {
-        queue.add(new Event(t, seq++, e, -1, null));
+        if (!(t >= time) || !Double.isFinite(t)) {
+            throw new IllegalArgumentException("Wake time must not be before current time");
+        }
+        long s = ++seq;
+        e.pendingWakeSeq = s;
+        queue.add(new Event(t, s, e, -1, null));
     }
 
     /** Re-evaluates a part after an outside change, such as a user toggling a switch. */
     public void poke(DigitalElement e) { e.evaluate(this); }
 
+    /** Settles combinational and t=0 logic using zero gate delay (used for DC operating point). */
+    public void settleOperatingPoint() throws SimulationException {
+        zeroDelayMode = true;
+        try {
+            runUntil(time);
+        } finally {
+            zeroDelayMode = false;
+        }
+    }
+
     /** Processes all events up to and including time t. */
     public void runUntil(double t) throws SimulationException {
+        if (needsInit) {
+            needsInit = false;
+            drainDeltaCyclesAt(time);
+            for (DigitalElement e : elements) {
+                if (e.isCombinational()) e.start(this);
+            }
+        }
         while (!queue.isEmpty() && queue.peek().time <= t) {
             double now = queue.peek().time;
             time = Math.max(time, now);
-            int cycles = 0;
-            while (!queue.isEmpty() && queue.peek().time <= now) {
-                if (++cycles > MAX_DELTA_CYCLES) {
-                    throw new SimulationException(
-                            "The logic never settles: parts keep changing each other with no delay.",
-                            "Break the feedback loop, or give a gate in the loop a delay greater than 0.",
-                            queue.peek().element.name());
-                }
-                deltaCycle(now);
-            }
+            drainDeltaCyclesAt(now);
         }
         time = Math.max(time, t);
     }
 
-    private void deltaCycle(double now) {
+    private void drainDeltaCyclesAt(double now) throws SimulationException {
+        int cycles = 0;
+        while (!queue.isEmpty() && queue.peek().time <= now) {
+            if (++cycles > MAX_DELTA_CYCLES) {
+                throw new SimulationException(
+                        "The logic never settles: parts keep changing each other with no delay.",
+                        "Break the feedback loop, or give a gate in the loop a delay greater than 0.",
+                        queue.peek().element.name());
+            }
+            deltaCycle();
+        }
+    }
+
+    private void deltaCycle() {
+        double now = queue.peek().time;
         Set<Integer> touched = new LinkedHashSet<>();
         List<DigitalElement> wakes = new ArrayList<>();
         while (!queue.isEmpty() && queue.peek().time <= now) {
             Event ev = queue.poll();
             if (ev.output < 0) {
-                wakes.add(ev.element);
-            } else {
+                if (ev.seq == ev.element.pendingWakeSeq) wakes.add(ev.element);
+            } else if (ev.seq == ev.element.pendingSeq[ev.output]) {
                 ev.element.driven[ev.output] = ev.value;
-                touched.add(ev.element.outputs[ev.output]);
+                int net = ev.element.outputs[ev.output];
+                if (net >= 0) touched.add(net);
             }
         }
         Set<DigitalElement> toEvaluate = new LinkedHashSet<>();
@@ -137,8 +179,9 @@ public final class DigitalSimulator {
             for (Driver d : drivers.get(net)) v = Logic.resolve(v, d.element.driven[d.output]);
             if (v != value[net]) {
                 value[net] = v;
+                changeCount++;
                 toEvaluate.addAll(fanout.get(net));
-                for (NetListener l : listeners.get(net)) l.changed(now, v);
+                for (NetListener l : listeners.get(net)) l.changed(time, v);
             }
         }
         for (DigitalElement e : wakes) e.wake(this);

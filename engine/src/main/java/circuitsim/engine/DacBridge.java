@@ -19,6 +19,7 @@ public class DacBridge extends AnalogElement implements DigitalSimulator.NetList
     private double vTarget;
     private double tChange;
     private boolean connected;
+    private Logic lastValue = Logic.Z;
 
     public DacBridge(String name, int analogOut, double vLow, double vHigh, double resistance, double riseTime) {
         super(name, analogOut);
@@ -27,16 +28,31 @@ public class DacBridge extends AnalogElement implements DigitalSimulator.NetList
     }
 
     public final void configure(double vLow, double vHigh, double resistance, double riseTime) {
-        if (!(resistance > 0)) throw new IllegalArgumentException("Output resistance must be positive");
-        if (!(riseTime >= 0)) throw new IllegalArgumentException("Rise time must not be negative");
+        if (!Double.isFinite(vLow) || !Double.isFinite(vHigh)) {
+            throw new IllegalArgumentException("Output voltages must be finite");
+        }
+        if (!(resistance > 0) || !Double.isFinite(resistance)) {
+            throw new IllegalArgumentException("Output resistance must be positive");
+        }
+        if (!(riseTime >= 0) || !Double.isFinite(riseTime)) {
+            throw new IllegalArgumentException("Rise time must not be negative");
+        }
         this.vLow = vLow;
         this.vHigh = vHigh;
         this.resistance = resistance;
         this.riseTime = riseTime;
+        if (connected) {
+            vTarget = targetFor(lastValue);
+            vStart = vTarget;
+            tChange = Double.NEGATIVE_INFINITY;
+        } else {
+            vStart = vTarget = vLow;
+        }
     }
 
     @Override
     public void reset() {
+        lastValue = Logic.Z;
         vStart = vTarget = vLow;
         tChange = Double.NEGATIVE_INFINITY;
         connected = false;
@@ -44,10 +60,20 @@ public class DacBridge extends AnalogElement implements DigitalSimulator.NetList
 
     @Override
     public void changed(double time, Logic value) {
+        lastValue = value;
+        if (value == Logic.Z) {
+            connected = false;
+            tChange = Double.NEGATIVE_INFINITY;
+            return;
+        }
         vStart = level(time);
         tChange = time;
-        connected = value != Logic.Z;
-        vTarget = switch (value) {
+        connected = true;
+        vTarget = targetFor(value);
+    }
+
+    private double targetFor(Logic value) {
+        return switch (value) {
             case HIGH -> vHigh;
             case LOW -> vLow;
             default -> (vLow + vHigh) / 2;
@@ -62,19 +88,29 @@ public class DacBridge extends AnalogElement implements DigitalSimulator.NetList
     @Override
     public void stamp(Mna m, AnalogState s) {
         if (!connected) return;
-        double v = s.isDc() ? vTarget : level(s.time());
+        double v = (s.isDc() ? vTarget : level(s.time())) * s.sourceScale();
         m.conductance(n[0], 0, 1 / resistance);
         m.current(0, n[0], v / resistance);
+    }
+
+    @Override
+    public void accept(AnalogState s) {
+        if (s.isDc()) {
+            vStart = vTarget;
+            tChange = Double.NEGATIVE_INFINITY;
+        }
     }
 
     /** Current flowing from the circuit into the bridge output. */
     @Override
     public double current(AnalogState s) {
-        return connected ? (s.v(n[0]) - level(s.time())) / resistance : 0;
+        double v = s.isDc() ? vTarget : level(s.time());
+        return connected ? (s.v(n[0]) - v) / resistance : 0;
     }
 
     @Override
     public double nextBreakpoint(double t) {
+        if (!connected) return Double.POSITIVE_INFINITY;
         double end = tChange + riseTime;
         return end > t ? end : Double.POSITIVE_INFINITY;
     }

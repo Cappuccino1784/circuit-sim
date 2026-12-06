@@ -41,6 +41,15 @@ public final class CircuitCompiler {
 
     private CircuitCompiler() {}
 
+    static String validateCrossProperties(PartDef def, Component c) {
+        PropertyReader pr = new PropertyReader(def, c);
+        return switch (c.type()) {
+            case "opamp" -> pr.number("vPos") > pr.number("vNeg") ? null : "Positive rail must be above negative rail.";
+            case "adc" -> pr.number("vHigh") > pr.number("vLow") ? null : "High threshold must be above low threshold.";
+            default -> null;
+        };
+    }
+
     /** Only runs the checks. */
     public static List<Problem> check(Circuit circuit) {
         return new Run(circuit).analyse();
@@ -107,6 +116,11 @@ public final class CircuitCompiler {
 
         List<Problem> analyse() {
             List<Problem> problems = new ArrayList<>();
+            if (circuit.components().isEmpty()) {
+                problems.add(Problem.error("The circuit is empty.",
+                        "Add parts from the list on the left before running.", List.of()));
+                return problems;
+            }
             Set<String> ids = new LinkedHashSet<>();
             for (Component c : circuit.components()) {
                 if (!ids.add(c.id())) {
@@ -119,10 +133,20 @@ public final class CircuitCompiler {
                             "Delete the part.", List.of(c.id())));
                     continue;
                 }
+                boolean propErr = false;
                 for (PropertyDef p : def.get().properties()) {
                     String value = c.properties().getOrDefault(p.key(), p.defaultValue());
                     String err = p.validate(value);
-                    if (err != null) problems.add(Problem.error(c.id() + ": " + err, "Fix the value in the Properties panel.", List.of(c.id())));
+                    if (err != null) {
+                        problems.add(Problem.error(c.id() + ": " + err, "Fix the value in the Properties panel.", List.of(c.id())));
+                        propErr = true;
+                    }
+                }
+                if (!propErr) {
+                    String crossErr = validateCrossProperties(def.get(), c);
+                    if (crossErr != null) {
+                        problems.add(Problem.error(c.id() + ": " + crossErr, "Fix the value in the Properties panel.", List.of(c.id())));
+                    }
                 }
                 parts.add(c);
             }
@@ -130,6 +154,7 @@ public final class CircuitCompiler {
             con = Connectivity.of(circuit);
             int n = con.netCount();
             boolean[] isAnalog = new boolean[n], isDigital = new boolean[n], isGround = new boolean[n];
+            boolean[] hasNonGroundAnalog = new boolean[n];
             List<Set<String>> netParts = new ArrayList<>();
             List<Set<String>> netDrivers = new ArrayList<>();
             for (int i = 0; i < n; i++) {
@@ -143,7 +168,10 @@ public final class CircuitCompiler {
                     PinDef.Kind kind = def.pins().get(i).kind();
                     netParts.get(net).add(c.id());
                     if (kind.isDigital()) isDigital[net] = true;
-                    else isAnalog[net] = true;
+                    else {
+                        isAnalog[net] = true;
+                        if (!def.isGround() && !c.type().equals(Parts.VOLTAGE_PROBE)) hasNonGroundAnalog[net] = true;
+                    }
                     if (kind == PinDef.Kind.DIGITAL_OUT) netDrivers.get(net).add(c.id());
                     if (def.isGround()) isGround[net] = true;
                 }
@@ -172,7 +200,7 @@ public final class CircuitCompiler {
                 digitalNet[net] = -1;
                 if (isAnalog[net] && isGround[net]) {
                     analogNode[net] = 0;
-                    anyGround = true;
+                    if (hasNonGroundAnalog[net]) anyGround = true;
                 } else if (isAnalog[net]) {
                     analogNode[net] = ++analogCount;
                     anyAnalog = true;
@@ -185,27 +213,49 @@ public final class CircuitCompiler {
                         "Add a Ground part and wire it to the negative side of your source; voltages are measured from it.",
                         List.of()));
             }
+            if (!anyAnalog && digitalCount == 0
+                    && parts.stream().allMatch(c -> c.type().equals(Parts.GROUND) || c.type().equals(Parts.VOLTAGE_PROBE))) {
+                problems.add(Problem.error("The circuit has nothing active to simulate.",
+                        "Add sources, components, or logic parts before running.",
+                        List.of()));
+            }
 
             Set<Connectivity.PinRef> loose = con.unconnectedPins();
             for (Component c : parts) {
                 PartDef def = Parts.get(c.type());
                 for (int i = 0; i < def.pins().size(); i++) {
                     // Unused logic outputs (such as Q̅) are normal and not worth a warning.
-                    if (def.pins().get(i).kind() == PinDef.Kind.DIGITAL_OUT) continue;
+                    PinDef.Kind kind = def.pins().get(i).kind();
+                    if (kind == PinDef.Kind.DIGITAL_OUT || kind == PinDef.Kind.DIGITAL_TRISTATE) continue;
                     if (loose.contains(new Connectivity.PinRef(c.id(), i))) {
                         problems.add(Problem.warning("Pin '" + def.pins().get(i).name() + "' of " + c.id() + " is not connected.",
-                                def.pins().get(i).kind().isDigital() ? "An unconnected logic input reads as X (unknown)."
+                                kind.isDigital() ? "An unconnected logic input reads as X (unknown)."
                                         : "End a wire exactly on the pin to connect it.", List.of(c.id())));
                     }
                 }
             }
             if (problems.stream().anyMatch(Problem::isError)) return problems;
 
-            // Shorted sources and loops of ideal voltage sources make the equations unsolvable.
+            // Shorted sources, op-amp outputs, and loops of ideal voltage sources make the equations unsolvable.
             int[] loopSet = new int[analogCount + 1];
             for (int i = 0; i < loopSet.length; i++) loopSet[i] = i;
             for (Component c : parts) {
                 PartDef def = Parts.get(c.type());
+                if (c.type().equals("opamp")) {
+                    int out = analogNode[con.netOf(c.id(), 2)];
+                    if (out == 0) {
+                        problems.add(Problem.error(c.id() + " output is shorted to ground.",
+                                "Remove the wire connecting the op-amp output directly to ground.", List.of(c.id())));
+                    } else if (out > 0) {
+                        if (find(loopSet, out) == find(loopSet, 0)) {
+                            problems.add(Problem.error(c.id() + " output forms a loop with voltage sources or other op-amp outputs.",
+                                    "Do not connect op-amp outputs directly together or to a voltage source.", List.of(c.id())));
+                        } else {
+                            loopSet[find(loopSet, out)] = find(loopSet, 0);
+                        }
+                    }
+                    continue;
+                }
                 if (!def.sourceLike()) continue;
                 int a = analogNode[con.netOf(c.id(), 0)], b = analogNode[con.netOf(c.id(), 1)];
                 if (a == b) {
@@ -237,7 +287,7 @@ public final class CircuitCompiler {
             if (anyGround) {
                 for (int net = 0; net < n; net++) {
                     int node = analogNode[net];
-                    if (node > 0 && find(dcSet, node) != find(dcSet, 0) && netParts.get(net).size() > 1) {
+                    if (node > 0 && find(dcSet, node) != find(dcSet, 0) && con.pinsOf(net).size() > 1) {
                         problems.add(Problem.warning("Node " + nodeName(node) + " is floating: it has no DC path to ground.",
                                 "It connects only through capacitors, current sources or op-amp inputs. Add a resistor to ground.",
                                 List.copyOf(netParts.get(net))));
@@ -317,8 +367,20 @@ public final class CircuitCompiler {
                 for (DigitalElement e : digital) dsim.add(e);
                 for (int i = 0; i < dacs.size(); i++) if (dacNets.get(i) >= 0) dsim.listen(dacNets.get(i), dacs.get(i));
             }
+            if (scope.size() > MAX_SCOPE_CHANNELS) {
+                problems.add(Problem.warning(
+                        "Only the first " + MAX_SCOPE_CHANNELS + " analog probes are shown on the oscilloscope.",
+                        "Remove extra probes if you want to view different signals.", List.of()));
+            }
+            if (logic.size() > MAX_LOGIC_CHANNELS) {
+                problems.add(Problem.warning(
+                        "Only the first " + MAX_LOGIC_CHANNELS + " logic probes and lamps are shown on the logic analyzer.",
+                        "Remove extra probes if you want to view different signals.", List.of()));
+            }
+            Map<String, String> partTypes = new LinkedHashMap<>();
+            for (Component c : parts) partTypes.put(c.id(), c.type());
             Simulator sim = new Simulator(solver, dsim, adcs, !dacs.isEmpty());
-            return new CompiledCircuit(sim, con, analogNode, digitalNet, bindings,
+            return new CompiledCircuit(sim, con, analogNode, digitalNet, bindings, partTypes,
                     scope.subList(0, Math.min(scope.size(), MAX_SCOPE_CHANNELS)),
                     logic.subList(0, Math.min(logic.size(), MAX_LOGIC_CHANNELS)),
                     circuit.settings());

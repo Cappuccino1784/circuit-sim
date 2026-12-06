@@ -11,11 +11,13 @@ import circuitsim.engine.digital.Clock;
 import circuitsim.engine.digital.DigitalSimulator;
 import circuitsim.engine.digital.Gate;
 import circuitsim.engine.digital.Logic;
+import circuitsim.engine.digital.LogicInput;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MixedSignalTest {
@@ -97,5 +99,68 @@ class MixedSignalTest {
         sim.reset();
         sim.solveOperatingPoint();
         assertTrue(solver.voltage(2) > 4.9);
+    }
+
+    @Test
+    void operatingPointPropagatesThroughDelayedGateAndDoesNotPlungeOnStep() throws Exception {
+        DacBridge dac = new DacBridge("DAC", 2, 0, 5, 100, 1e-6);
+        AnalogSolver solver = new AnalogSolver(
+                List.of(new VoltageSource("V1", 1, 0, new Waveform.Dc(4)), dac, new Resistor("RL", 2, 0, 1e4)),
+                new String[] {"0", "IN", "OUT"});
+        DigitalSimulator digital = new DigitalSimulator(2);
+        AdcBridge adc = new AdcBridge("ADC", 1, 0, 1, 3);
+        digital.add(adc);
+        digital.add(new Gate("BUF", Gate.Type.BUFFER, new int[] {0}, 1, 10e-9));
+        digital.listen(1, dac);
+        Simulator sim = new Simulator(solver, digital, List.of(adc), true);
+        sim.reset();
+        sim.solveOperatingPoint();
+        assertTrue(solver.voltage(2) > 4.9);
+        assertEquals((solver.voltage(2) - 5.0) / 100.0, solver.current(dac), 1e-6);
+        sim.step(1e-7);
+        assertTrue(solver.voltage(2) > 4.9, "must not plunge from DC point: " + solver.voltage(2));
+    }
+
+    @Test
+    void nullAnalogAndDigitalSidesDoNotThrowNpe() throws Exception {
+        Simulator sim = new Simulator(null, null, List.of(), false);
+        sim.solveOperatingPoint();
+        sim.step(1e-6);
+        assertEquals(1e-6, sim.time(), 1e-12);
+    }
+
+    @Test
+    void oscillatingMixedSignalOperatingPointThrowsSimulationException() {
+        DacBridge dac = new DacBridge("DAC", 1, 0, 5, 10, 0);
+        AnalogSolver solver = new AnalogSolver(List.of(dac, new Resistor("RL", 1, 0, 1e4)), new String[] {"0", "N1"});
+        DigitalSimulator digital = new DigitalSimulator(2);
+        AdcBridge adc = new AdcBridge("ADC", 1, 0, 1, 3);
+        digital.add(adc);
+        digital.add(new Gate("INV", Gate.Type.NOT, new int[] {0}, 1, 10e-9));
+        digital.listen(1, dac);
+        Simulator sim = new Simulator(solver, digital, List.of(adc), true);
+        sim.reset();
+        assertThrows(SimulationException.class, sim::solveOperatingPoint);
+    }
+
+    @Test
+    void dacConfigureUpdatesLiveOutputAndTriStateDisconnectsCleanly() throws Exception {
+        DacBridge dac = new DacBridge("DAC", 1, 0, 5, 10, 1e-3);
+        AnalogSolver solver = new AnalogSolver(List.of(dac, new Resistor("RL", 1, 0, 1e6)), new String[] {"0", "N1"});
+        DigitalSimulator digital = new DigitalSimulator(1);
+        LogicInput in = new LogicInput("IN", 0, true);
+        digital.add(in);
+        digital.listen(0, dac);
+        Simulator sim = new Simulator(solver, digital, List.of(), true);
+        sim.reset();
+        sim.solveOperatingPoint();
+        dac.configure(0, 3.3, 10, 1e-3);
+        sim.step(1e-6);
+        assertEquals(3.3, solver.voltage(1), 0.01);
+        dac.changed(sim.time(), Logic.Z);
+        assertEquals(Double.POSITIVE_INFINITY, dac.nextBreakpoint(sim.time()));
+        dac.changed(sim.time(), Logic.HIGH);
+        sim.step(1e-6);
+        assertEquals(3.3, solver.voltage(1), 0.01);
     }
 }

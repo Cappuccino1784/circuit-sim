@@ -13,6 +13,9 @@ public class FlipFlop extends DigitalElement {
 
     public FlipFlop(String name, Type type, int[] inputs, int q, int qBar, double delay) {
         super(name, inputs, new int[] {q, qBar}, delay);
+        if (inputs.length < (type == Type.JK ? 3 : 2)) {
+            throw new IllegalArgumentException(type + " flip-flop requires at least " + (type == Type.JK ? 3 : 2) + " inputs");
+        }
         this.type = type;
     }
 
@@ -27,7 +30,8 @@ public class FlipFlop extends DigitalElement {
     @Override
     protected void start(DigitalSimulator sim) {
         lastClock = in(sim, clockInput());
-        drive(sim);
+        outImmediate(sim, 0, q);
+        outImmediate(sim, 1, q.not());
     }
 
     @Override

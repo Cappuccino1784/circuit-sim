@@ -8,8 +8,15 @@ public class Gate extends DigitalElement {
 
     public Gate(String name, Type type, int[] inputs, int output, double delay) {
         super(name, inputs, new int[] {output}, delay);
+        if (inputs.length < 1) throw new IllegalArgumentException(type + " gate requires at least 1 input");
+        if ((type == Type.NOT || type == Type.BUFFER) && inputs.length != 1) {
+            throw new IllegalArgumentException(type + " gate requires exactly 1 input");
+        }
         this.type = type;
     }
+
+    @Override
+    boolean isCombinational() { return true; }
 
     @Override
     protected void evaluate(DigitalSimulator sim) {

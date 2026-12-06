@@ -16,7 +16,8 @@ public class VoltageSource extends AnalogElement {
 
     @Override
     public void stamp(Mna m, AnalogState s) {
-        m.voltageSource(n[0], n[1], branch, waveform.value(s.time()) * s.sourceScale());
+        double v = s.isDc() ? waveform.value(s.time()) : waveform.valueAtStepEnd(s.stepStart(), s.time());
+        m.voltageSource(n[0], n[1], branch, v * s.sourceScale());
     }
 
     /** Current flowing into the + pin through the source (negative while the source delivers power). */

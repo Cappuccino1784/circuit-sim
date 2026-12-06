@@ -54,6 +54,6 @@ public class Inductor extends AnalogElement {
 
     @Override
     public double current(AnalogState s) {
-        return s.branch(branch);
+        return iHist;
     }
 }

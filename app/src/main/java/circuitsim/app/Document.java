@@ -22,7 +22,9 @@ final class Document {
         /** Simulation settings changed. */
         SETTINGS,
         /** Only the selection changed. */
-        SELECTION
+        SELECTION,
+        /** Document was saved to disk (file/dirty state updated). */
+        SAVED
     }
 
     interface Listener {
@@ -72,7 +74,7 @@ final class Document {
     void markSaved(Path file) {
         this.file = file;
         this.dirty = false;
-        fire(Change.SELECTION, null);
+        fire(Change.SAVED, null);
     }
 
     /** Applies an undoable structural edit. */

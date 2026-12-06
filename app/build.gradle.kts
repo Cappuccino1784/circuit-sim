@@ -26,16 +26,21 @@ tasks.register<Exec>("jpackage") {
     val launcher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
     val installDir = layout.buildDirectory.dir("install/CircuitSim/lib")
     val outDir = layout.buildDirectory.dir("jpackage")
+    val jarTask = tasks.named<org.gradle.jvm.tasks.Jar>("jar")
+    val appVer = project.version.toString()
+    val isWindows = System.getProperty("os.name").lowercase().contains("win")
     doFirst {
-        val jpackage = launcher.get().metadata.installationPath.file("bin/jpackage").asFile
+        val binName = if (isWindows) "bin/jpackage.exe" else "bin/jpackage"
+        val jpackage = launcher.get().metadata.installationPath.file(binName).asFile
         outDir.get().asFile.deleteRecursively()
         commandLine(
             jpackage.absolutePath,
             "--name", "CircuitSim",
-            "--app-version", "0.1.0",
+            "--app-version", appVer,
             "--input", installDir.get().asFile.absolutePath,
-            "--main-jar", "app-0.1.0.jar",
+            "--main-jar", jarTask.get().archiveFileName.get(),
             "--main-class", "circuitsim.app.Launcher",
+            "--java-options", "--enable-native-access=javafx.graphics",
             "--dest", outDir.get().asFile.absolutePath,
         )
     }

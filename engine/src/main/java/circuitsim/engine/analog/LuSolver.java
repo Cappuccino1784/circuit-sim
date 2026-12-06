@@ -17,22 +17,35 @@ final class LuSolver {
     /** Solves a·x = b. Both arrays are destroyed; the solution is returned in b. */
     static void solve(double[][] a, double[] b) throws SingularException {
         int n = b.length;
-        double scale = 0;
-        for (double[] row : a) for (double v : row) scale = Math.max(scale, Math.abs(v));
-        double tiny = Math.max(scale, 1) * 1e-18;
+        double[] rowScale = new double[n];
+        for (int r = 0; r < n; r++) {
+            double max = 0;
+            for (int c = 0; c < n; c++) {
+                double v = Math.abs(a[r][c]);
+                if (!Double.isFinite(v)) throw new SingularException(r);
+                if (v > max) max = v;
+            }
+            if (!(max > 0)) throw new SingularException(r);
+            rowScale[r] = max;
+        }
         for (int col = 0; col < n; col++) {
             int pivot = col;
-            double best = Math.abs(a[col][col]);
+            double bestScaled = Math.abs(a[col][col]) / rowScale[col];
             for (int r = col + 1; r < n; r++) {
-                double v = Math.abs(a[r][col]);
-                if (v > best) { best = v; pivot = r; }
+                double s = Math.abs(a[r][col]) / rowScale[r];
+                if (s > bestScaled) {
+                    bestScaled = s;
+                    pivot = r;
+                }
             }
-            if (best <= tiny) throw new SingularException(col);
+            if (!(bestScaled > 1e-15)) throw new SingularException(col);
             if (pivot != col) {
                 double[] tr = a[pivot]; a[pivot] = a[col]; a[col] = tr;
                 double tb = b[pivot]; b[pivot] = b[col]; b[col] = tb;
+                double ts = rowScale[pivot]; rowScale[pivot] = rowScale[col]; rowScale[col] = ts;
             }
             double[] prow = a[col];
+            if (!Double.isFinite(prow[col]) || prow[col] == 0) throw new SingularException(col);
             double inv = 1.0 / prow[col];
             for (int r = col + 1; r < n; r++) {
                 double[] row = a[r];

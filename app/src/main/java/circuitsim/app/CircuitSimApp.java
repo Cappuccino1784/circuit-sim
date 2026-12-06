@@ -19,12 +19,15 @@ import javafx.application.Platform;
 import javafx.embed.swing.SwingFXUtils;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.ButtonBase;
 import javafx.scene.control.CheckMenuItem;
+import javafx.scene.control.ComboBoxBase;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
@@ -63,6 +66,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 
@@ -88,8 +92,11 @@ public final class CircuitSimApp extends Application {
     private ToggleButton wireButton;
     private Edits.Clip clipboard;
     private Snapshot shownSnapshot;
+    private long shownTraceVersion = -1;
     private long lastTraceUpdate;
     private boolean autosaveDirty;
+    private AnimationTimer uiTimer;
+    private Timeline autosaveTimer;
 
     @Override
     public void start(Stage stage) {
@@ -102,12 +109,18 @@ public final class CircuitSimApp extends Application {
         palette = new PalettePane(canvas::beginPlace);
 
         problems.setCellFactory(v -> new ProblemCell());
-        problems.getSelectionModel().selectedItemProperty().addListener((o, a, p) -> {
+        Runnable selectProblem = () -> {
+            Problem p = problems.getSelectionModel().getSelectedItem();
             if (p != null && !p.componentIds().isEmpty()) {
                 Set<String> ids = new LinkedHashSet<>();
                 for (String id : p.componentIds()) if (doc.circuit().find(id).isPresent()) ids.add(id);
                 doc.select(ids, Set.of());
             }
+        };
+        problems.getSelectionModel().selectedItemProperty().addListener((o, a, p) -> selectProblem.run());
+        problems.setOnMouseClicked(e -> {
+            selectProblem.run();
+            canvas.requestFocus();
         });
         problems.setPlaceholder(new Label("No problems found."));
 
@@ -115,6 +128,10 @@ public final class CircuitSimApp extends Application {
         bottomTabs = new TabPane(new Tab("Oscilloscope", scope), new Tab("Logic analyzer", analyzer),
                 problemsTab = new Tab("Problems", problems));
         bottomTabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+        bottomTabs.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> {
+            shownTraceVersion = -1;
+            refreshTraces(true);
+        });
 
         ScrollPane propsScroll = new ScrollPane(properties);
         propsScroll.setFitToWidth(true);
@@ -138,8 +155,13 @@ public final class CircuitSimApp extends Application {
         Scene scene = new Scene(root, 1280, 800);
         scene.getStylesheets().add(getClass().getResource("app.css").toExternalForm());
         scene.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
-            if (e.getCode() == KeyCode.SPACE && !e.isShortcutDown()
-                    && !(scene.getFocusOwner() instanceof TextInputControl)) {
+            Node focus = scene.getFocusOwner();
+            if (e.getCode() == KeyCode.SPACE
+                    && !e.isShortcutDown() && !e.isControlDown() && !e.isAltDown() && !e.isMetaDown()
+                    && !(focus instanceof TextInputControl)
+                    && !(focus instanceof ButtonBase)
+                    && !(focus instanceof ComboBoxBase<?>)
+                    && !(focus instanceof ListView<?>)) {
                 toggleRun();
                 e.consume();
             }
@@ -220,7 +242,7 @@ public final class CircuitSimApp extends Application {
                 voltages);
         Menu simulate = new Menu("Simulate", null,
                 item("Run / Pause (Space)", null, this::toggleRun),
-                item("Step", "Shortcut+T", () -> sim.step(doc.circuit(), doc.revision())),
+                item("Step", "Shortcut+T", this::stepSimulation),
                 item("Reset", "Shortcut+R", this::resetSimulation),
                 item("DC Operating Point", "Shortcut+D", () -> {
                     resetTraces();
@@ -247,7 +269,7 @@ public final class CircuitSimApp extends Application {
         runButton.setMinWidth(80);
         Button step = new Button("⏭ Step");
         step.setTooltip(new Tooltip("Advance one time step (Ctrl+T)"));
-        step.setOnAction(e -> sim.step(doc.circuit(), doc.revision()));
+        step.setOnAction(e -> stepSimulation());
         Button reset = new Button("⟲ Reset");
         reset.setTooltip(new Tooltip("Stop and return to the initial state (Ctrl+R)"));
         reset.setOnAction(e -> resetSimulation());
@@ -299,6 +321,11 @@ public final class CircuitSimApp extends Application {
         }
     }
 
+    private void stepSimulation() {
+        if (!sim.isActive()) resetTraces();
+        sim.step(doc.circuit(), doc.revision());
+    }
+
     private void resetSimulation() {
         sim.reset("Stopped — values back to their initial state");
         resetTraces();
@@ -309,6 +336,7 @@ public final class CircuitSimApp extends Application {
         scope.clear();
         analyzer.clear();
         shownSnapshot = null;
+        shownTraceVersion = -1;
     }
 
     private void simulationStateChanged(SimulationController.State state, String message, List<Problem> list) {
@@ -325,7 +353,7 @@ public final class CircuitSimApp extends Application {
             if (state == SimulationController.State.FAILED || errors) {
                 showProblems(list);
                 bottomTabs.getSelectionModel().select(problemsTab);
-            } else if (state == SimulationController.State.RUNNING && !list.isEmpty()) {
+            } else if (state == SimulationController.State.RUNNING || state == SimulationController.State.PAUSED) {
                 showProblems(list);
             }
             if (state == SimulationController.State.STOPPED || state == SimulationController.State.FAILED) {
@@ -339,7 +367,7 @@ public final class CircuitSimApp extends Application {
     }
 
     private void startTimers() {
-        new AnimationTimer() {
+        uiTimer = new AnimationTimer() {
             @Override
             public void handle(long now) {
                 Snapshot s = sim.latest();
@@ -349,19 +377,32 @@ public final class CircuitSimApp extends Application {
                     properties.refreshReadings();
                     if (s != null) timeLabel.setText("t = " + Values.format(s.time(), "s"));
                 }
-                TraceRecorder rec = sim.traces();
-                if (rec != null && now - lastTraceUpdate > 80_000_000L) {
+                if (now - lastTraceUpdate > 80_000_000L) {
                     lastTraceUpdate = now;
-                    TraceRecorder.Traces t = rec.copy();
-                    scope.setData(t);
-                    analyzer.setData(t);
+                    refreshTraces(false);
                 }
             }
-        }.start();
+        };
+        uiTimer.start();
         // Autosave every 30 seconds, so at most 60 seconds of work can be lost.
-        Timeline autosave = new Timeline(new KeyFrame(Duration.seconds(30), e -> autosave()));
-        autosave.setCycleCount(Timeline.INDEFINITE);
-        autosave.play();
+        autosaveTimer = new Timeline(new KeyFrame(Duration.seconds(30), e -> autosave()));
+        autosaveTimer.setCycleCount(Timeline.INDEFINITE);
+        autosaveTimer.play();
+    }
+
+    private void refreshTraces(boolean force) {
+        TraceRecorder rec = sim.traces();
+        if (rec == null) return;
+        long ver = rec.version();
+        if (!force && ver == shownTraceVersion) return;
+        Tab selected = bottomTabs.getSelectionModel().getSelectedItem();
+        if (selected != null && selected.getContent() == scope) {
+            scope.setData(rec.copy());
+            shownTraceVersion = ver;
+        } else if (selected != null && selected.getContent() == analyzer) {
+            analyzer.setData(rec.copy());
+            shownTraceVersion = ver;
+        }
     }
 
     // ------------------------------------------------------------ document events
@@ -383,6 +424,7 @@ public final class CircuitSimApp extends Application {
                     sim.reset(componentId + " changed — this value needs a restart. Press Run.");
                     resetTraces();
                 }
+                properties.refreshValues();
                 showProblems(CircuitCompiler.check(doc.circuit()));
                 autosaveDirty = true;
             }
@@ -394,6 +436,7 @@ public final class CircuitSimApp extends Application {
                 autosaveDirty = true;
             }
             case SELECTION -> properties.rebuild();
+            case SAVED -> { }
         }
         canvas.redraw();
         updateTitle();
@@ -467,7 +510,8 @@ public final class CircuitSimApp extends Application {
         FileChooser fc = new FileChooser();
         fc.setTitle(title);
         fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("CircuitSim circuits (*.csim)", "*.csim"));
-        if (doc.file() != null && doc.file().getParent() != null) fc.setInitialDirectory(doc.file().getParent().toFile());
+        Path parent = doc.file() == null ? null : doc.file().getParent();
+        if (parent != null && Files.isDirectory(parent)) fc.setInitialDirectory(parent.toFile());
         return fc;
     }
 
@@ -476,6 +520,10 @@ public final class CircuitSimApp extends Application {
         resetTraces();
         canvas.selectTool();
         doc.load(c, file, dirty);
+        if (!dirty) {
+            autosaveDirty = false;
+            deleteAutosave();
+        }
         canvas.fit();
     }
 
@@ -504,20 +552,35 @@ public final class CircuitSimApp extends Application {
     }
 
     private boolean save() {
+        properties.commitFocused();
         if (doc.file() == null) return saveAs();
         return writeTo(doc.file());
     }
 
     private boolean saveAs() {
+        properties.commitFocused();
         FileChooser fc = chooser("Save circuit");
         fc.setInitialFileName(doc.file() == null ? "circuit.csim" : doc.file().getFileName().toString());
         File f = fc.showSaveDialog(stage);
         if (f == null) return false;
-        Path p = f.toPath();
-        if (!p.getFileName().toString().toLowerCase().endsWith(CircuitFile.EXTENSION)) {
-            p = p.resolveSibling(p.getFileName() + CircuitFile.EXTENSION);
-        }
+        Path p = ensureExtension(f.toPath(), CircuitFile.EXTENSION);
+        if (p == null) return false;
         return writeTo(p);
+    }
+
+    private Path ensureExtension(Path p, String ext) {
+        String name = p.getFileName().toString();
+        if (name.toLowerCase(Locale.ROOT).endsWith(ext)) return p;
+        Path withExt = p.resolveSibling(name + ext);
+        if (Files.exists(withExt)) {
+            Alert a = new Alert(Alert.AlertType.CONFIRMATION,
+                    withExt.getFileName() + " already exists. Do you want to replace it?",
+                    ButtonType.YES, ButtonType.NO);
+            a.setHeaderText("Confirm overwrite");
+            a.initOwner(stage);
+            if (a.showAndWait().orElse(ButtonType.NO) != ButtonType.YES) return null;
+        }
+        return withExt;
     }
 
     private boolean writeTo(Path p) {
@@ -555,9 +618,11 @@ public final class CircuitSimApp extends Application {
         fc.setInitialFileName("schematic.png");
         File f = fc.showSaveDialog(stage);
         if (f == null) return;
+        Path p = ensureExtension(f.toPath(), ".png");
+        if (p == null) return;
         try {
-            ImageIO.write(SwingFXUtils.fromFXImage(canvas.renderImage(), null), "png", f);
-            status.setText("Exported " + f.getName());
+            ImageIO.write(SwingFXUtils.fromFXImage(canvas.renderImage(), null), "png", p.toFile());
+            status.setText("Exported " + p.getFileName());
         } catch (IOException e) {
             error("Could not export", e.getMessage());
         }
@@ -565,7 +630,7 @@ public final class CircuitSimApp extends Application {
 
     private void exportCsv() {
         TraceRecorder rec = sim.traces();
-        if (rec == null || rec.channels().isEmpty() || rec.copy().size() == 0) {
+        if (rec == null || rec.channels().isEmpty() || rec.isEmpty()) {
             info("Nothing to export", "Add probes (voltage, current or logic) and run the simulation first.");
             return;
         }
@@ -575,9 +640,11 @@ public final class CircuitSimApp extends Application {
         fc.setInitialFileName("traces.csv");
         File f = fc.showSaveDialog(stage);
         if (f == null) return;
-        try (Writer w = Files.newBufferedWriter(f.toPath(), StandardCharsets.UTF_8)) {
+        Path p = ensureExtension(f.toPath(), ".csv");
+        if (p == null) return;
+        try (Writer w = Files.newBufferedWriter(p, StandardCharsets.UTF_8)) {
             rec.writeCsv(w);
-            status.setText("Exported " + f.getName());
+            status.setText("Exported " + p.getFileName());
         } catch (IOException e) {
             error("Could not export", e.getMessage());
         }
@@ -623,9 +690,22 @@ public final class CircuitSimApp extends Application {
         return false;
     }
 
+    @Override
+    public void stop() {
+        shutdown();
+    }
+
     private void shutdown() {
-        sim.shutdown();
-        if (!doc.isDirty()) deleteAutosave();
+        if (uiTimer != null) {
+            uiTimer.stop();
+            uiTimer = null;
+        }
+        if (autosaveTimer != null) {
+            autosaveTimer.stop();
+            autosaveTimer = null;
+        }
+        if (sim != null) sim.shutdown();
+        deleteAutosave();
     }
 
     // ------------------------------------------------------------ dialogs

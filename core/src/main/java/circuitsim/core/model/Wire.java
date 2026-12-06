@@ -8,6 +8,12 @@ public record Wire(List<Point> points) {
     public Wire {
         points = List.copyOf(points);
         if (points.size() < 2) throw new IllegalArgumentException("A wire needs at least two points");
+        for (int i = 0; i + 1 < points.size(); i++) {
+            Point a = points.get(i), b = points.get(i + 1);
+            if (a.equals(b) || (a.x() != b.x() && a.y() != b.y())) {
+                throw new IllegalArgumentException("Wire segments must be non-empty and orthogonal");
+            }
+        }
     }
 
     public Point start() { return points.getFirst(); }
@@ -31,7 +37,7 @@ public record Wire(List<Point> points) {
         return contains(p) && !points.contains(p);
     }
 
-    static boolean onSegment(Point a, Point b, Point p) {
+    public static boolean onSegment(Point a, Point b, Point p) {
         if (a.x() == b.x() && p.x() == a.x()) return between(p.y(), a.y(), b.y());
         if (a.y() == b.y() && p.y() == a.y()) return between(p.x(), a.x(), b.x());
         return false;

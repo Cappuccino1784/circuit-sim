@@ -20,6 +20,7 @@ import javafx.scene.control.TextField;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.VBox;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
@@ -29,6 +30,8 @@ final class PropertiesPane extends VBox {
     private final Document doc;
     private final SimulationController sim;
     private final List<Runnable> readingUpdaters = new ArrayList<>();
+    private final List<Runnable> valueRefreshers = new ArrayList<>();
+    private final List<Runnable> pendingCommits = new ArrayList<>();
 
     PropertiesPane(Document doc, SimulationController sim) {
         this.doc = doc;
@@ -42,6 +45,8 @@ final class PropertiesPane extends VBox {
     void rebuild() {
         getChildren().clear();
         readingUpdaters.clear();
+        valueRefreshers.clear();
+        pendingCommits.clear();
         Component c = doc.singleSelectedPart();
         if (c != null) {
             showComponent(c);
@@ -107,6 +112,12 @@ final class PropertiesPane extends VBox {
                     CheckBox box = new CheckBox();
                     box.setSelected(Boolean.parseBoolean(value));
                     box.setOnAction(e -> commit(c, p.key(), Boolean.toString(box.isSelected())));
+                    valueRefreshers.add(() -> {
+                        String cur = doc.circuit().find(c.id())
+                                .map(x -> x.properties().getOrDefault(p.key(), p.defaultValue()))
+                                .orElse(value);
+                        box.setSelected(Boolean.parseBoolean(cur));
+                    });
                     editor = box;
                 }
                 case CHOICE -> {
@@ -114,6 +125,12 @@ final class PropertiesPane extends VBox {
                     combo.getItems().setAll(p.choices());
                     combo.setValue(value);
                     combo.setOnAction(e -> commit(c, p.key(), combo.getValue()));
+                    valueRefreshers.add(() -> {
+                        String cur = doc.circuit().find(c.id())
+                                .map(x -> x.properties().getOrDefault(p.key(), p.defaultValue()))
+                                .orElse(value);
+                        combo.setValue(cur);
+                    });
                     editor = combo;
                 }
                 default -> {
@@ -122,7 +139,10 @@ final class PropertiesPane extends VBox {
                     field.setPromptText(p.defaultValue());
                     Runnable apply = () -> {
                         String text = field.getText().strip();
-                        if (text.equals(value)) {
+                        String currentVal = doc.circuit().find(c.id())
+                                .map(x -> x.properties().getOrDefault(p.key(), p.defaultValue()))
+                                .orElse(value);
+                        if (text.equals(currentVal)) {
                             showError(err, field, null);
                             return;
                         }
@@ -133,6 +153,16 @@ final class PropertiesPane extends VBox {
                     field.setOnAction(e -> apply.run());
                     field.focusedProperty().addListener((o, was, now) -> {
                         if (!now) apply.run();
+                    });
+                    pendingCommits.add(() -> { if (field.isFocused()) apply.run(); });
+                    valueRefreshers.add(() -> {
+                        if (!field.isFocused()) {
+                            String cur = doc.circuit().find(c.id())
+                                    .map(x -> x.properties().getOrDefault(p.key(), p.defaultValue()))
+                                    .orElse(value);
+                            field.setText(cur);
+                            showError(err, field, null);
+                        }
                     });
                     editor = field;
                 }
@@ -170,12 +200,26 @@ final class PropertiesPane extends VBox {
                 return Values.format(s.voltage(net), "V") + " (" + cc.netName(net) + ")";
             })));
         }
-        Label current = new Label("—");
-        readings.add(new Label("Current"), 0, r);
-        readings.add(current, 1, r);
-        readingUpdaters.add(() -> current.setText(read(s -> Values.format(s.current(c.id()), "A"))));
-        getChildren().addAll(readings, muted("Values appear while the simulation runs. Current flows into the first pin."));
+        boolean hasCurrent = !def.isDigital() && !def.isGround() && !c.type().equals(Parts.VOLTAGE_PROBE);
+        if (hasCurrent) {
+            Label current = new Label("—");
+            readings.add(new Label("Current"), 0, r);
+            readings.add(current, 1, r);
+            readingUpdaters.add(() -> current.setText(read(s -> Values.format(s.current(c.id()), "A"))));
+        }
+        String hint = hasCurrent
+                ? "Values appear while the simulation runs. Current flows into the first pin."
+                : "Values appear while the simulation runs.";
+        getChildren().addAll(readings, muted(hint));
         refreshReadings();
+    }
+
+    void refreshValues() {
+        for (Runnable r : valueRefreshers) r.run();
+    }
+
+    void commitFocused() {
+        for (Runnable r : List.copyOf(pendingCommits)) r.run();
     }
 
     private String read(Function<Snapshot, String> f) {
@@ -204,21 +248,32 @@ final class PropertiesPane extends VBox {
         GridPane grid = new GridPane();
         grid.setHgap(6);
         grid.setVgap(4);
-        TextField step = new TextField(Values.format(s.timeStep(), "s").replace(" ", ""));
-        TextField stop = new TextField(s.stopTime() == 0 ? "0" : Values.format(s.stopTime(), "s").replace(" ", ""));
-        TextField speed = new TextField(Values.format(s.speed(), "s").replace(" ", ""));
+        TextField step = new TextField(formatSetting(s.timeStep()));
+        TextField stop = new TextField(s.stopTime() == 0 ? "0" : formatSetting(s.stopTime()));
+        TextField speed = new TextField(formatSetting(s.speed()));
         ComboBox<String> method = new ComboBox<>();
         method.getItems().setAll("Trapezoidal", "Backward Euler");
         method.setValue(s.trapezoidal() ? "Trapezoidal" : "Backward Euler");
         Label err = error();
         Runnable apply = () -> {
+            step.getStyleClass().remove("invalid");
+            stop.getStyleClass().remove("invalid");
+            speed.getStyleClass().remove("invalid");
+            TextField offending = step;
             try {
-                double dt = Values.parse(step.getText()), st = Values.parse(stop.getText()), sp = Values.parse(speed.getText());
+                double dt = Values.parse(step.getText());
+                if (!Double.isFinite(dt) || !(dt > 0)) throw new IllegalArgumentException("The time step must be greater than 0.");
+                offending = stop;
+                double st = Values.parse(stop.getText());
+                if (!Double.isFinite(st) || !(st >= 0)) throw new IllegalArgumentException("The stop time must not be negative.");
+                offending = speed;
+                double sp = Values.parse(speed.getText());
+                if (!Double.isFinite(sp) || !(sp > 0)) throw new IllegalArgumentException("The speed must be greater than 0.");
                 SimulationSettings next = new SimulationSettings(dt, st, sp, "Trapezoidal".equals(method.getValue()));
-                showError(err, grid, null);
+                showError(err, offending, null);
                 if (!next.equals(doc.circuit().settings())) doc.updateSettings(next);
             } catch (IllegalArgumentException e) {
-                showError(err, grid, e.getMessage());
+                showError(err, offending, e.getMessage());
             }
         };
         for (TextField f : List.of(step, stop, speed)) {
@@ -227,6 +282,7 @@ final class PropertiesPane extends VBox {
             f.focusedProperty().addListener((o, was, now) -> {
                 if (!now) apply.run();
             });
+            pendingCommits.add(() -> { if (f.isFocused()) apply.run(); });
         }
         method.setOnAction(e -> apply.run());
         grid.addRow(0, new Label("Time step"), step);
@@ -238,5 +294,16 @@ final class PropertiesPane extends VBox {
                         + "e.g. 10m shows 10 ms of circuit time each second."),
                 new Separator(),
                 muted("Select a part to edit its values. Values accept suffixes: 4.7k, 10u, 2M."));
+    }
+
+    private static String formatSetting(double v) {
+        if (v == 0) return "0";
+        String compact = Values.format(v, "s").replace(" ", "");
+        try {
+            if (Math.abs(Values.parse(compact) - v) <= Math.ulp(v) * 4) return compact;
+        } catch (IllegalArgumentException ignored) {
+            // fall through to exact decimal representation
+        }
+        return BigDecimal.valueOf(v).stripTrailingZeros().toPlainString() + "s";
     }
 }

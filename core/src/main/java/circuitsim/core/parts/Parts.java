@@ -34,6 +34,7 @@ import java.util.function.Function;
 import static circuitsim.core.parts.PinDef.analog;
 import static circuitsim.core.parts.PinDef.in;
 import static circuitsim.core.parts.PinDef.out;
+import static circuitsim.core.parts.PinDef.tristateOut;
 import static circuitsim.core.parts.PropertyDef.choice;
 import static circuitsim.core.parts.PropertyDef.flag;
 import static circuitsim.core.parts.PropertyDef.fraction;
@@ -156,20 +157,30 @@ public final class Parts {
                 List.of(positive("capacitance", "Capacitance", "1u", "F"),
                         number("initialVoltage", "Initial voltage", "0", "V")),
                 TWO_PIN_BOUNDS, NO_PATH, false, "capacitance", ctx -> {
+                    double initV = ctx.number("initialVoltage");
                     Capacitor c = new Capacitor(ctx.name(), ctx.node(0), ctx.node(1),
-                            ctx.number("capacitance"), ctx.number("initialVoltage"));
+                            ctx.number("capacitance"), initV);
                     ctx.add(c);
-                    return measured(c, (e, p) -> { e.setCapacitance(p.number("capacitance")); return true; });
+                    return measured(c, (e, p) -> {
+                        if (Double.compare(p.number("initialVoltage"), initV) != 0) return false;
+                        e.setCapacitance(p.number("capacitance"));
+                        return true;
+                    });
                 }));
         register(new PartDef("inductor", "Inductor", "Analog", "L coil henry", "L",
                 List.of(analog("a", 0, 0), analog("b", 4, 0)),
                 List.of(positive("inductance", "Inductance", "1m", "H"),
                         number("initialCurrent", "Initial current", "0", "A")),
                 TWO_PIN_BOUNDS, TWO_PIN_PATH, false, "inductance", ctx -> {
+                    double initI = ctx.number("initialCurrent");
                     Inductor l = new Inductor(ctx.name(), ctx.node(0), ctx.node(1),
-                            ctx.number("inductance"), ctx.number("initialCurrent"));
+                            ctx.number("inductance"), initI);
                     ctx.add(l);
-                    return measured(l, (e, p) -> { e.setInductance(p.number("inductance")); return true; });
+                    return measured(l, (e, p) -> {
+                        if (Double.compare(p.number("initialCurrent"), initI) != 0) return false;
+                        e.setInductance(p.number("inductance"));
+                        return true;
+                    });
                 }));
         register(new PartDef("dc-voltage", "DC voltage source", "Sources", "battery supply V", "V",
                 List.of(analog("+", 0, 0), analog("−", 4, 0)),
@@ -216,7 +227,7 @@ public final class Parts {
                             sim.analog().markDiscontinuity();
                         }
                         @Override public boolean update(BuildContext p, Simulator sim) {
-                            s.setClosed(p.flag("closed"));
+                            s.setInitiallyClosed(p.flag("closed"));
                             sim.analog().markDiscontinuity();
                             return true;
                         }
@@ -274,7 +285,7 @@ public final class Parts {
                 List.of(in("A", 0, 0), out("Y", 4, 0)), List.of(delay),
                 TWO_PIN_BOUNDS, NO_PATH, false, null, ctx -> gate(ctx, Gate.Type.BUFFER, 1)));
         register(new PartDef("tristate", "Tri-state buffer", "Logic", "enable high impedance Z bus", "G",
-                List.of(in("A", 0, 0), in("EN", 2, -2), out("Y", 4, 0)), List.of(delay),
+                List.of(in("A", 0, 0), in("EN", 2, -2), tristateOut("Y", 4, 0)), List.of(delay),
                 new int[] {0, -2, 4, 1}, NO_PATH, false, null, ctx -> {
                     TriStateBuffer b = new TriStateBuffer(ctx.name(), ctx.net(0), ctx.net(1), ctx.net(2), ctx.number("delay"));
                     ctx.add(b);
@@ -290,7 +301,7 @@ public final class Parts {
                         @Override public boolean isOn() { return in.isHigh(); }
                         @Override public void toggle(Simulator sim) { in.set(sim.digital(), !in.isHigh()); }
                         @Override public boolean update(BuildContext p, Simulator sim) {
-                            in.set(sim.digital(), p.flag("on"));
+                            in.setInitial(sim.digital(), p.flag("on"));
                             return true;
                         }
                     };
@@ -302,7 +313,7 @@ public final class Parts {
                     ctx.add(c);
                     return new Binding() {
                         @Override public boolean update(BuildContext p, Simulator sim) {
-                            c.setFrequency(p.number("frequency"));
+                            c.setFrequency(p.number("frequency"), sim.digital());
                             return true;
                         }
                     };
