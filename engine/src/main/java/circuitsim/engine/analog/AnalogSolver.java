@@ -106,14 +106,15 @@ public final class AnalogSolver {
     public void advance(double dt) throws SimulationException {
         if (!(dt > 0) || !Double.isFinite(dt)) throw new IllegalArgumentException("Time step must be positive");
         double target = st.time + dt;
-        double eps = Math.max(Math.ulp(Math.max(1.0, target)), dt * 1e-12);
+        double eps = Math.min(dt * 0.25, Math.max(Math.ulp(target), dt * 1e-12));
         while (st.time < target - eps) {
-            double bp = nextBreakpoint(st.time + eps);
+            double lookEps = Math.max(Math.ulp(st.time), dt * 1e-15);
+            double bp = nextBreakpoint(st.time + lookEps);
             double next = Math.min(target, bp);
             double stepDt = next - st.time;
             if (stepDt <= 0) break;
             advanceSegment(stepDt, 0);
-            if (Math.abs(next - bp) <= eps) markDiscontinuity();
+            if (Math.abs(st.time - bp) <= Math.max(eps, lookEps)) markDiscontinuity();
         }
     }
 
@@ -127,21 +128,32 @@ public final class AnalogSolver {
     }
 
     private boolean tryStep(double dt) throws SimulationException {
+        double t0 = st.time, prevDt = st.dt, prevStepStart = st.stepStart;
+        boolean prevDc = st.dc;
         st.dc = false;
         st.dt = dt;
-        double t0 = st.time;
         st.stepStart = t0;
         st.time = t0 + dt;
         // Backward Euler right after a restart: trapezoidal needs a valid previous current.
         st.trapezoidal = trapezoidal && !restart;
         st.x = st.prev.clone();
-        if (newton(true)) {
-            accept();
-            restart = false;
-            return true;
+        boolean accepted = false;
+        try {
+            if (newton(true)) {
+                accept();
+                restart = false;
+                accepted = true;
+                return true;
+            }
+            return false;
+        } finally {
+            if (!accepted) {
+                st.time = t0;
+                st.dt = prevDt;
+                st.stepStart = prevStepStart;
+                st.dc = prevDc;
+            }
         }
-        st.time = t0;
-        return false;
     }
 
     private void accept() {

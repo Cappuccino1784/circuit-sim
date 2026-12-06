@@ -294,6 +294,24 @@ public final class CircuitCompiler {
                     }
                 }
             }
+            int scopeCount = 0, logicCount = 0;
+            for (Component c : parts) {
+                switch (c.type()) {
+                    case Parts.VOLTAGE_PROBE, Parts.AMMETER -> scopeCount++;
+                    case Parts.LOGIC_PROBE, Parts.LAMP -> logicCount++;
+                    default -> { }
+                }
+            }
+            if (scopeCount > MAX_SCOPE_CHANNELS) {
+                problems.add(Problem.warning(
+                        "Only the first " + MAX_SCOPE_CHANNELS + " analog probes are shown on the oscilloscope.",
+                        "Remove extra probes if you want to view different signals.", List.of()));
+            }
+            if (logicCount > MAX_LOGIC_CHANNELS) {
+                problems.add(Problem.warning(
+                        "Only the first " + MAX_LOGIC_CHANNELS + " logic probes and lamps are shown on the logic analyzer.",
+                        "Remove extra probes if you want to view different signals.", List.of()));
+            }
             return problems;
         }
 
@@ -366,16 +384,6 @@ public final class CircuitCompiler {
                 dsim = new DigitalSimulator(digitalCount);
                 for (DigitalElement e : digital) dsim.add(e);
                 for (int i = 0; i < dacs.size(); i++) if (dacNets.get(i) >= 0) dsim.listen(dacNets.get(i), dacs.get(i));
-            }
-            if (scope.size() > MAX_SCOPE_CHANNELS) {
-                problems.add(Problem.warning(
-                        "Only the first " + MAX_SCOPE_CHANNELS + " analog probes are shown on the oscilloscope.",
-                        "Remove extra probes if you want to view different signals.", List.of()));
-            }
-            if (logic.size() > MAX_LOGIC_CHANNELS) {
-                problems.add(Problem.warning(
-                        "Only the first " + MAX_LOGIC_CHANNELS + " logic probes and lamps are shown on the logic analyzer.",
-                        "Remove extra probes if you want to view different signals.", List.of()));
             }
             Map<String, String> partTypes = new LinkedHashMap<>();
             for (Component c : parts) partTypes.put(c.id(), c.type());

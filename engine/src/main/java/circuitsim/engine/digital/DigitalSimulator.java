@@ -90,10 +90,20 @@ public final class DigitalSimulator {
 
     public Logic value(int net) { return value[net]; }
 
-    /** Time of the next pending event, or +∞. */
+    /** Time of the next live pending event, or +∞. */
     public double nextEventTime() {
-        Event e = queue.peek();
+        Event e = peekLive();
         return e == null ? Double.POSITIVE_INFINITY : e.time;
+    }
+
+    private Event peekLive() {
+        while (!queue.isEmpty()) {
+            Event e = queue.peek();
+            boolean live = e.output < 0 ? e.seq == e.element.pendingWakeSeq : e.seq == e.element.pendingSeq[e.output];
+            if (live) return e;
+            queue.poll();
+        }
+        return null;
     }
 
     void schedule(DigitalElement e, int output, Logic v, double delay) {
@@ -121,8 +131,14 @@ public final class DigitalSimulator {
 
     /** Settles combinational and t=0 logic using zero gate delay (used for DC operating point). */
     public void settleOperatingPoint() throws SimulationException {
+        settleOperatingPoint(null);
+    }
+
+    /** Runs {@code preAction} and settles resulting logic using zero gate delay. */
+    public void settleOperatingPoint(Runnable preAction) throws SimulationException {
         zeroDelayMode = true;
         try {
+            if (preAction != null) preAction.run();
             runUntil(time);
         } finally {
             zeroDelayMode = false;

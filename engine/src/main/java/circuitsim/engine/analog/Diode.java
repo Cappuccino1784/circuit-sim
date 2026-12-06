@@ -38,11 +38,8 @@ public class Diode extends AnalogElement {
         if (s.iteration() == 0) vdLast = vNew;
         double vd = limit(vNew, vdLast, s);
         vdLast = vd;
-        double arg = vd / nVt;
-        double e = Math.exp(Math.min(arg, MAX_EXP_ARG));
-        double id = arg <= MAX_EXP_ARG
-                ? saturationCurrent * (e - 1) + AnalogSolver.GMIN * vd
-                : saturationCurrent * (e * (1 + arg - MAX_EXP_ARG) - 1) + AnalogSolver.GMIN * vd;
+        double e = Math.exp(Math.min(vd / nVt, MAX_EXP_ARG));
+        double id = diodeCurrent(vd);
         double gd = saturationCurrent * e / nVt + AnalogSolver.GMIN;
         m.conductance(n[0], n[1], gd);
         m.current(n[0], n[1], id - gd * vd);
@@ -50,7 +47,7 @@ public class Diode extends AnalogElement {
 
     /** SPICE-style pn-junction limiting keeps the exponential from overflowing between iterations. */
     private double limit(double vNew, double vOld, AnalogState s) {
-        if (vNew > vCrit && Math.abs(vNew - vOld) > 2 * nVt) {
+        if (vNew > Math.max(vCrit, nVt) && Math.abs(vNew - vOld) > 2 * nVt) {
             double limited;
             if (vOld > 0) {
                 double arg = 1 + (vNew - vOld) / nVt;
@@ -66,7 +63,10 @@ public class Diode extends AnalogElement {
 
     @Override
     public double current(AnalogState s) {
-        double vd = s.v(n[0]) - s.v(n[1]);
+        return diodeCurrent(s.v(n[0]) - s.v(n[1]));
+    }
+
+    private double diodeCurrent(double vd) {
         double arg = vd / nVt;
         if (arg <= MAX_EXP_ARG) {
             return saturationCurrent * (Math.exp(arg) - 1) + AnalogSolver.GMIN * vd;

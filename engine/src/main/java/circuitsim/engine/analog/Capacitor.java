@@ -12,12 +12,13 @@ public class Capacitor extends AnalogElement {
     public Capacitor(String name, int a, int b, double capacitance, double initialVoltage) {
         super(name, a, b);
         setCapacitance(capacitance);
+        if (!Double.isFinite(initialVoltage)) throw new IllegalArgumentException("Initial voltage must be finite");
         this.initialVoltage = initialVoltage;
         reset();
     }
 
     public final void setCapacitance(double c) {
-        if (!(c > 0)) throw new IllegalArgumentException("Capacitance must be positive");
+        if (!(c > 0) || !Double.isFinite(c)) throw new IllegalArgumentException("Capacitance must be positive");
         this.capacitance = c;
     }
 

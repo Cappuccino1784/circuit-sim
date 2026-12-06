@@ -161,4 +161,28 @@ class EditingTest {
         Edits.rotate(c, Set.of("R1", "R2"));
         assertTrue(connected(c, "R1", 1, "R2", 0));
     }
+
+    @Test
+    void movingWireOverUnrelatedPinDoesNotShortIt() {
+        Circuit c = new Circuit();
+        Edits.place(c, "resistor", 0, 0, 0);  // R1: (0,0)-(4,0)
+        Edits.place(c, "resistor", 10, 0, 0); // R2: (10,0)-(14,0)
+        Edits.place(c, "resistor", 7, 0, 1);  // R3: (7,0)-(7,4), unrelated pin under passing wire
+        c.wires().add(Wire.route(List.of(new Point(4, 0), new Point(10, 0))));
+        assertFalse(connected(c, "R1", 1, "R3", 0));
+        Edits.move(c, Set.of("R1"), Set.of(), 0, 2);
+        assertFalse(connected(c, "R1", 1, "R3", 0));
+    }
+
+    @Test
+    void movingBentWireEndsKeepsCornerPinAndBranchConnected() {
+        Circuit c = new Circuit();
+        Edits.place(c, "resistor", 0, 0, 0);  // R1: (0,0)-(4,0)
+        Edits.place(c, "resistor", 7, 4, 0);  // R2: (7,4)-(11,4)
+        Edits.place(c, "resistor", 7, -4, 1); // R3: (7,-4)-(7,0), touches corner (7,0)
+        c.wires().add(Wire.route(List.of(new Point(4, 0), new Point(7, 0), new Point(7, 4))));
+        Edits.move(c, Set.of("R1", "R2"), Set.of(), 0, 2);
+        assertTrue(connected(c, "R1", 1, "R2", 0));
+        assertTrue(connected(c, "R1", 1, "R3", 1));
+    }
 }

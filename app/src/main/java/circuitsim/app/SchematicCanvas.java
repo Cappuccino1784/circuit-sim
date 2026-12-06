@@ -370,12 +370,17 @@ final class SchematicCanvas extends Pane {
 
     /** Cancels any wire, placement or drag in progress. */
     boolean cancelOperation() {
-        boolean any = wirePoints != null || tool != Tool.SELECT || band != null || dragBase != null || panning;
+        boolean any = wirePoints != null || tool != Tool.SELECT || band != null || dragging || panning;
         if (dragBase != null) {
-            doc.preview(dragBase);
+            if (dragging) {
+                doc.preview(dragBase);
+                doc.select(dragParts, dragWires);
+            }
             dragBase = null;
         }
         dragging = false;
+        lastDragDx = 0;
+        lastDragDy = 0;
         pendingToggle = null;
         panning = false;
         panButton = null;
@@ -397,7 +402,8 @@ final class SchematicCanvas extends Pane {
         double wx = worldX(e.getX()), wy = worldY(e.getY());
         Point gp = snap(e.getX(), e.getY());
         mouseGrid = gp;
-        if (e.getButton() == MouseButton.MIDDLE || (e.getButton() == MouseButton.SECONDARY && tool != Tool.WIRE)) {
+        if ((e.getButton() == MouseButton.MIDDLE || (e.getButton() == MouseButton.SECONDARY && tool != Tool.WIRE))
+                && dragBase == null && band == null && !wireByDrag) {
             if (e.getButton() == MouseButton.SECONDARY && tool == Tool.PLACE) {
                 cancelOperation();
                 redraw();
@@ -528,12 +534,10 @@ final class SchematicCanvas extends Pane {
 
     private void released(MouseEvent e) {
         Point gp = snap(e.getX(), e.getY());
-        if (panning) {
-            if (e.getButton() == panButton || panButton == null) {
-                panning = false;
-                panButton = null;
-                setCursor(tool == Tool.SELECT ? Cursor.DEFAULT : Cursor.CROSSHAIR);
-            }
+        if (panning && (e.getButton() == panButton || panButton == null)) {
+            panning = false;
+            panButton = null;
+            setCursor(tool == Tool.SELECT ? Cursor.DEFAULT : Cursor.CROSSHAIR);
             return;
         }
         if (e.getButton() != MouseButton.PRIMARY) return;

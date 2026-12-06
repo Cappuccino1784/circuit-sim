@@ -6,9 +6,13 @@ package circuitsim.engine.analog;
  */
 public class OpAmp extends AnalogElement {
     private final double gain;
-    private final double vMax;
-    private final double vMin;
+    private final double mid;
+    private final double half;
+    private final double center;
+    private final double band;
     private double vdLast;
+    private int crossings;
+    private int snaps;
 
     public OpAmp(String name, int plus, int minus, int out, double gain, double vMax, double vMin) {
         super(name, plus, minus, out);
@@ -17,8 +21,10 @@ public class OpAmp extends AnalogElement {
             throw new IllegalArgumentException("Positive rail must be above negative rail");
         }
         this.gain = gain;
-        this.vMax = vMax;
-        this.vMin = vMin;
+        this.mid = (vMax + vMin) / 2;
+        this.half = (vMax - vMin) / 2;
+        this.center = mid / gain;
+        this.band = half / gain;
     }
 
     @Override
@@ -28,15 +34,17 @@ public class OpAmp extends AnalogElement {
     public boolean isNonlinear() { return true; }
 
     @Override
-    public void reset() { vdLast = 0; }
+    public void reset() {
+        vdLast = 0;
+        crossings = 0;
+        snaps = 0;
+    }
 
     private double output(double vd) {
-        double mid = (vMax + vMin) / 2, half = (vMax - vMin) / 2;
         return mid + half * Math.tanh((gain * vd - mid) / half);
     }
 
     private double slope(double vd) {
-        double mid = (vMax + vMin) / 2, half = (vMax - vMin) / 2;
         double t = Math.tanh((gain * vd - mid) / half);
         return gain * (1 - t * t);
     }
@@ -44,16 +52,20 @@ public class OpAmp extends AnalogElement {
     @Override
     public void stamp(Mna m, AnalogState s) {
         double vd = s.v(n[0]) - s.v(n[1]);
-        if (s.iteration() == 0) vdLast = vd;
-        double mid = (vMax + vMin) / 2, half = (vMax - vMin) / 2;
-        double center = mid / gain, band = half / gain;
-        // Break 2-cycle saturation oscillations by snapping across the linear band onto its center.
+        if (s.iteration() == 0) {
+            vdLast = vd;
+            crossings = 0;
+            snaps = 0;
+        }
+        // Only snap across the linear band after a real reversal (crossings >= 2) so positive-feedback switching is unblocked.
         if ((vdLast - center) * (vd - center) < 0 && Math.abs(vd - vdLast) > 4 * band) {
-            vd = center;
-            s.markLimited();
-        } else {
-            double maxStep = Math.max(4 * band, 0.5 * Math.abs(vdLast - center));
-            if (Math.abs(vd - vdLast) > maxStep && Math.abs(vd - center) > 2 * band) {
+            crossings++;
+            if (crossings >= 2 && snaps < 3) {
+                vd = center;
+                snaps++;
+                s.markLimited();
+            } else if (crossings > 6) {
+                double maxStep = Math.max(4 * band, 0.25 * Math.abs(vdLast - center));
                 vd = vdLast + Math.copySign(maxStep, vd - vdLast);
                 s.markLimited();
             }

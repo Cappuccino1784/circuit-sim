@@ -244,19 +244,41 @@ class DigitalSimulatorTest {
 
     @Test
     void counterUnknownResetClearsAsynchronously() throws Exception {
-        DigitalSimulator sim = new DigitalSimulator(6);
+        DigitalSimulator sim = new DigitalSimulator(7);
         LogicInput clk = new LogicInput("CLK", 0, false);
-        LogicInput rst = new LogicInput("RST", 1, false);
+        LogicInput rstDrive = new LogicInput("RST_D", 1, false);
+        LogicInput rstEn = new LogicInput("RST_EN", 6, true);
+        // Tri-state buffer drives net 2 (RST) from net 1 when enabled; disabling EN floats net 2 to Z -> X.
         sim.add(clk);
-        sim.add(rst);
-        sim.add(new Counter("C1", 0, 1, new int[] {2, 3, 4, 5}, DELAY));
+        sim.add(rstDrive);
+        sim.add(rstEn);
+        sim.add(new TriStateBuffer("T_RST", 1, 6, 2, 0));
+        sim.add(new Counter("C1", 0, 2, new int[] {3, 4, 5, -1}, DELAY));
         sim.reset();
         sim.runUntil(1e-6);
         clk.set(sim, true);
         sim.runUntil(2e-6);
-        assertEquals(HIGH, sim.value(2));
-        rst.set(sim, true); // drive net 1 with X via another driver? Actually test RST HIGH clears and wraps
+        assertEquals(HIGH, sim.value(3));
+        // Floating RST (Z -> X) marks counter output X asynchronously without a clock edge.
+        rstEn.set(sim, false);
         sim.runUntil(3e-6);
-        assertEquals(LOW, sim.value(2));
+        assertEquals(X, sim.value(3));
+        // Re-enabling with RST = HIGH clears asynchronously to LOW.
+        rstDrive.set(sim, true);
+        rstEn.set(sim, true);
+        sim.runUntil(4e-6);
+        assertEquals(LOW, sim.value(3));
+    }
+
+    @Test
+    void nextEventTimeDiscardsCancelledClockWakes() throws Exception {
+        DigitalSimulator sim = new DigitalSimulator(1);
+        Clock clk = new Clock("CLK", 0, 1000); // wake at 0.5 ms
+        sim.add(clk);
+        sim.reset();
+        sim.runUntil(1e-6);
+        assertEquals(0.5e-3, sim.nextEventTime(), 1e-12);
+        clk.setFrequency(1, sim); // new wake at 1e-6 + 0.5 s; old 0.5 ms wake must be ignored
+        assertEquals(1e-6 + 0.5, sim.nextEventTime(), 1e-9);
     }
 }
