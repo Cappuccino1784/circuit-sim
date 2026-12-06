@@ -50,6 +50,7 @@ final class PalettePane extends VBox {
                     setGraphic(null);
                     setTooltip(null);
                     setOnDragDetected(null);
+                    setOnMouseClicked(null);
                     return;
                 }
                 Label name = new Label(item.name());

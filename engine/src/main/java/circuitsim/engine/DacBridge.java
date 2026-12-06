@@ -19,6 +19,7 @@ public class DacBridge extends AnalogElement implements DigitalSimulator.NetList
     private double vTarget;
     private double tChange;
     private boolean connected;
+    private boolean everConnected;
     private Logic lastValue = Logic.Z;
 
     public DacBridge(String name, int analogOut, double vLow, double vHigh, double resistance, double riseTime) {
@@ -45,7 +46,7 @@ public class DacBridge extends AnalogElement implements DigitalSimulator.NetList
             vTarget = targetFor(lastValue);
             vStart = vTarget;
             tChange = Double.NEGATIVE_INFINITY;
-        } else {
+        } else if (!everConnected) {
             vStart = vTarget = vLow;
         }
     }
@@ -56,6 +57,7 @@ public class DacBridge extends AnalogElement implements DigitalSimulator.NetList
         vStart = vTarget = vLow;
         tChange = Double.NEGATIVE_INFINITY;
         connected = false;
+        everConnected = false;
     }
 
     @Override
@@ -66,10 +68,18 @@ public class DacBridge extends AnalogElement implements DigitalSimulator.NetList
             tChange = Double.NEGATIVE_INFINITY;
             return;
         }
-        vStart = level(time);
-        tChange = time;
+        double nextTarget = targetFor(value);
+        if (!connected && everConnected) {
+            // Reconnecting from high-Z starts cleanly at the new target instead of spiking to a stale pre-Z voltage.
+            vStart = vTarget = nextTarget;
+            tChange = Double.NEGATIVE_INFINITY;
+        } else {
+            vStart = level(time);
+            vTarget = nextTarget;
+            tChange = (vStart == vTarget || riseTime == 0) ? Double.NEGATIVE_INFINITY : time;
+        }
         connected = true;
-        vTarget = targetFor(value);
+        everConnected = true;
     }
 
     private double targetFor(Logic value) {

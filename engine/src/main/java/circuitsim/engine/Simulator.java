@@ -45,9 +45,9 @@ public final class Simulator {
         for (int pass = 0; pass < 20; pass++) {
             analog.solveDc();
             if (digital == null) return;
-            sampleAdcs();
-            if (digital.nextEventTime() > time) return;
-            digital.settleOperatingPoint();
+            long before = digital.changeCount();
+            digital.settleOperatingPoint(this::sampleAdcs);
+            if (digital.changeCount() == before && digital.nextEventTime() > time) return;
         }
         throw new SimulationException(
                 "The mixed-signal operating point did not settle.",
@@ -59,26 +59,28 @@ public final class Simulator {
     public void step(double dt) throws SimulationException {
         if (!(dt > 0) || !Double.isFinite(dt)) throw new IllegalArgumentException("Time step must be positive");
         double target = time + dt;
-        double eps = Math.max(Math.ulp(Math.max(1.0, target)), dt * 1e-12);
         if (analog == null) {
             if (digital != null) digital.runUntil(target);
             time = target;
             return;
         }
+        double eps = Math.min(dt * 0.25, Math.max(Math.ulp(target), dt * 1e-12));
         if (digital != null) {
             long before = digital.changeCount();
             digital.runUntil(time);
             if (hasDac && digital.changeCount() != before) analog.markDiscontinuity();
         }
         while (time < target - eps) {
-            double next = Math.min(target, analog.nextBreakpoint(time + eps));
+            double lookEps = Math.max(Math.ulp(time), dt * 1e-15);
+            double next = Math.min(target, analog.nextBreakpoint(time + lookEps));
             if (hasDac && digital != null) {
                 double te = digital.nextEventTime();
-                if (te > time + eps) next = Math.min(next, te);
+                if (te > time + lookEps) next = Math.min(next, te);
             }
-            if (next <= time) next = target;
-            analog.advance(next - time);
-            time = next;
+            double stepDt = next - analog.time();
+            if (stepDt <= 0) break;
+            analog.advance(stepDt);
+            time = analog.time();
             if (digital != null) {
                 long before = digital.changeCount();
                 digital.runUntil(time);

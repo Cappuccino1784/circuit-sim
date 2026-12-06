@@ -162,5 +162,27 @@ class MixedSignalTest {
         dac.changed(sim.time(), Logic.HIGH);
         sim.step(1e-6);
         assertEquals(3.3, solver.voltage(1), 0.01);
+        // HIGH -> Z -> LOW must not spike to vHigh (3.3 V) and ramp down; it should start cleanly at vLow (0 V).
+        dac.changed(sim.time(), Logic.Z);
+        dac.changed(sim.time(), Logic.LOW);
+        sim.step(1e-6);
+        assertEquals(0.0, solver.voltage(1), 1e-6);
+    }
+
+    @Test
+    void operatingPointSettlesEvenIfAdcHasDelay() throws Exception {
+        DacBridge dac = new DacBridge("DAC", 2, 0, 5, 10, 0);
+        AnalogSolver solver = new AnalogSolver(
+                List.of(new VoltageSource("V1", 1, 0, new Waveform.Dc(4)), dac, new Resistor("RL", 2, 0, 1e4)),
+                new String[] {"0", "IN", "OUT"});
+        DigitalSimulator digital = new DigitalSimulator(1);
+        AdcBridge adc = new AdcBridge("ADC", 1, 0, 1, 3);
+        adc.setDelay(10e-9);
+        digital.add(adc);
+        digital.listen(0, dac);
+        Simulator sim = new Simulator(solver, digital, List.of(adc), true);
+        sim.reset();
+        sim.solveOperatingPoint();
+        assertTrue(solver.voltage(2) > 4.9);
     }
 }

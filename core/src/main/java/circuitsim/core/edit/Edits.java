@@ -70,17 +70,14 @@ public final class Edits {
         }
 
         Set<Point> wireVertices = new HashSet<>();
-        Set<Point> splitPoints = new HashSet<>(stationaryPins);
-        splitPoints.addAll(pinMoves.keySet());
-        for (Wire w : c.wires()) {
-            wireVertices.addAll(w.points());
-            splitPoints.addAll(w.points());
-        }
+        Set<Point> allPins = new HashSet<>(stationaryPins);
+        allPins.addAll(pinMoves.keySet());
+        for (Wire w : c.wires()) wireVertices.addAll(w.points());
 
         List<Wire> expanded = new ArrayList<>();
         for (Wire w : c.wires()) {
             if (!selectedWires.contains(w) && (pinMoves.containsKey(w.start()) || pinMoves.containsKey(w.end()))) {
-                expanded.addAll(splitAt(w, splitPoints));
+                expanded.addAll(splitAt(w, c.wires(), allPins));
             } else {
                 expanded.add(w);
             }
@@ -140,7 +137,11 @@ public final class Edits {
         c.wires().addAll(result);
     }
 
-    private static List<Wire> splitAt(Wire w, Set<Point> splitPoints) {
+    private static List<Wire> splitAt(Wire w, List<Wire> allWires, Set<Point> allPins) {
+        Set<Point> otherWireVertices = new HashSet<>();
+        for (Wire other : allWires) {
+            if (other != w) otherWireVertices.addAll(other.points());
+        }
         List<Wire> out = new ArrayList<>();
         List<Point> cur = new ArrayList<>();
         List<Point> pts = w.points();
@@ -148,7 +149,7 @@ public final class Edits {
         for (int i = 0; i + 1 < pts.size(); i++) {
             Point a = pts.get(i), b = pts.get(i + 1);
             List<Point> mids = new ArrayList<>();
-            for (Point p : splitPoints) {
+            for (Point p : otherWireVertices) {
                 if (!p.equals(a) && !p.equals(b) && Wire.onSegment(a, b, p)) mids.add(p);
             }
             mids.sort(Comparator.comparingInt(p -> Math.abs(p.x() - a.x()) + Math.abs(p.y() - a.y())));
@@ -159,6 +160,22 @@ public final class Edits {
                 cur.add(m);
             }
             cur.add(b);
+            if (i + 1 < pts.size() - 1) {
+                boolean cornerConnected = allPins.contains(b);
+                if (!cornerConnected) {
+                    for (Wire other : allWires) {
+                        if (other != w && other.contains(b)) {
+                            cornerConnected = true;
+                            break;
+                        }
+                    }
+                }
+                if (cornerConnected) {
+                    out.add(new Wire(cur));
+                    cur = new ArrayList<>();
+                    cur.add(b);
+                }
+            }
         }
         if (cur.size() >= 2) out.add(new Wire(cur));
         return out;

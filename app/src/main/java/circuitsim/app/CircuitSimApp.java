@@ -125,6 +125,7 @@ public final class CircuitSimApp extends Application {
         problems.setPlaceholder(new Label("No problems found."));
 
         scope.setMinHeight(0);
+        analyzer.setMinHeight(0);
         bottomTabs = new TabPane(new Tab("Oscilloscope", scope), new Tab("Logic analyzer", analyzer),
                 problemsTab = new Tab("Problems", problems));
         bottomTabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
@@ -420,7 +421,10 @@ public final class CircuitSimApp extends Application {
             }
             case PROPERTY -> {
                 Component c = doc.circuit().find(componentId).orElse(null);
-                if (c != null && sim.isActive() && !sim.update(c)) {
+                if (sim.state() == SimulationController.State.FAILED) {
+                    sim.reset("Circuit changed — press Run to start again.");
+                    resetTraces();
+                } else if (c != null && sim.isActive() && !sim.update(c)) {
                     sim.reset(componentId + " changed — this value needs a restart. Press Run.");
                     resetTraces();
                 }
@@ -433,6 +437,7 @@ public final class CircuitSimApp extends Application {
                     sim.reset("Settings changed — press Run to start again.");
                     resetTraces();
                 }
+                showProblems(CircuitCompiler.check(doc.circuit()));
                 autosaveDirty = true;
             }
             case SELECTION -> properties.rebuild();
@@ -443,6 +448,7 @@ public final class CircuitSimApp extends Application {
     }
 
     private void showProblems(List<Problem> list) {
+        problems.getSelectionModel().clearSelection();
         problems.getItems().setAll(list);
         long errors = list.stream().filter(Problem::isError).count();
         problemsTab.setText(list.isEmpty() ? "Problems" : "Problems (" + list.size() + ")");
@@ -559,13 +565,20 @@ public final class CircuitSimApp extends Application {
 
     private boolean saveAs() {
         properties.commitFocused();
-        FileChooser fc = chooser("Save circuit");
-        fc.setInitialFileName(doc.file() == null ? "circuit.csim" : doc.file().getFileName().toString());
+        Path p = chooseSavePath("Save circuit", "CircuitSim circuits (*.csim)", "*.csim",
+                doc.file() == null ? "circuit.csim" : doc.file().getFileName().toString(), CircuitFile.EXTENSION, true);
+        return p != null && writeTo(p);
+    }
+
+    private Path chooseSavePath(String title, String desc, String pattern, String defaultName, String ext, boolean useDocDir) {
+        FileChooser fc = useDocDir ? chooser(title) : new FileChooser();
+        if (!useDocDir) {
+            fc.setTitle(title);
+            fc.getExtensionFilters().add(new FileChooser.ExtensionFilter(desc, pattern));
+        }
+        fc.setInitialFileName(defaultName);
         File f = fc.showSaveDialog(stage);
-        if (f == null) return false;
-        Path p = ensureExtension(f.toPath(), CircuitFile.EXTENSION);
-        if (p == null) return false;
-        return writeTo(p);
+        return f == null ? null : ensureExtension(f.toPath(), ext);
     }
 
     private Path ensureExtension(Path p, String ext) {
@@ -599,6 +612,7 @@ public final class CircuitSimApp extends Application {
 
     /** Asks to save unsaved changes. Returns false if the user cancels. */
     private boolean confirmDiscard() {
+        properties.commitFocused();
         if (!doc.isDirty()) return true;
         ButtonType saveButton = new ButtonType("Save", ButtonBar.ButtonData.YES);
         ButtonType discard = new ButtonType("Don't Save", ButtonBar.ButtonData.NO);
@@ -612,13 +626,7 @@ public final class CircuitSimApp extends Application {
     }
 
     private void exportPng() {
-        FileChooser fc = new FileChooser();
-        fc.setTitle("Export schematic as PNG");
-        fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("PNG image (*.png)", "*.png"));
-        fc.setInitialFileName("schematic.png");
-        File f = fc.showSaveDialog(stage);
-        if (f == null) return;
-        Path p = ensureExtension(f.toPath(), ".png");
+        Path p = chooseSavePath("Export schematic as PNG", "PNG image (*.png)", "*.png", "schematic.png", ".png", false);
         if (p == null) return;
         try {
             ImageIO.write(SwingFXUtils.fromFXImage(canvas.renderImage(), null), "png", p.toFile());
@@ -634,13 +642,7 @@ public final class CircuitSimApp extends Application {
             info("Nothing to export", "Add probes (voltage, current or logic) and run the simulation first.");
             return;
         }
-        FileChooser fc = new FileChooser();
-        fc.setTitle("Export traces as CSV");
-        fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("CSV spreadsheet (*.csv)", "*.csv"));
-        fc.setInitialFileName("traces.csv");
-        File f = fc.showSaveDialog(stage);
-        if (f == null) return;
-        Path p = ensureExtension(f.toPath(), ".csv");
+        Path p = chooseSavePath("Export traces as CSV", "CSV spreadsheet (*.csv)", "*.csv", "traces.csv", ".csv", false);
         if (p == null) return;
         try (Writer w = Files.newBufferedWriter(p, StandardCharsets.UTF_8)) {
             rec.writeCsv(w);

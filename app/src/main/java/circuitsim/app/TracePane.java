@@ -192,20 +192,26 @@ final class TracePane extends Pane {
             else drawAnalog(g, time, v, first, last, top, bottom, color, c.unit(), plotH);
         }
         if (!Double.isNaN(cursor)) {
-            g.save();
-            g.beginPath();
-            g.rect(LABEL_WIDTH, 0, Math.max(0, w - LABEL_WIDTH), plotH);
-            g.clip();
-            double x = xAt(cursor);
-            g.setStroke(Color.web("#495057"));
-            g.setLineDashes(4, 3);
-            g.strokeLine(x, 0, x, plotH);
-            g.setLineDashes((double[]) null);
-            g.setFill(Color.web("#495057"));
-            g.setTextAlign(TextAlignment.LEFT);
-            g.fillText("cursor " + Values.format(cursor, "s"), Math.max(LABEL_WIDTH + 4, Math.min(x + 4, w - 110)), 10);
-            g.restore();
+            withPlotClip(g, plotH, () -> {
+                double x = xAt(cursor);
+                g.setStroke(Color.web("#495057"));
+                g.setLineDashes(4, 3);
+                g.strokeLine(x, 0, x, plotH);
+                g.setLineDashes((double[]) null);
+                g.setFill(Color.web("#495057"));
+                g.setTextAlign(TextAlignment.LEFT);
+                g.fillText("cursor " + Values.format(cursor, "s"), Math.max(LABEL_WIDTH + 4, Math.min(x + 4, w - 110)), 10);
+            });
         }
+    }
+
+    private void withPlotClip(GraphicsContext g, double plotH, Runnable draw) {
+        g.save();
+        g.beginPath();
+        g.rect(LABEL_WIDTH, 0, Math.max(0, getWidth() - LABEL_WIDTH), plotH);
+        g.clip();
+        draw.run();
+        g.restore();
     }
 
     private void drawAxis(GraphicsContext g, double w, double h, double plotH) {
@@ -255,102 +261,104 @@ final class TracePane extends Pane {
         g.fillText(Values.format(max, unit), LABEL_WIDTH - 4, top + 6);
         g.fillText(Values.format(min, unit), LABEL_WIDTH - 4, bottom - 6);
         g.setFont(Font.font(12));
-        g.save();
-        g.beginPath();
-        g.rect(LABEL_WIDTH, 0, Math.max(0, getWidth() - LABEL_WIDTH), plotH);
-        g.clip();
-        if (min < 0 && max > 0) {
-            double y0 = bottom - (0 - min) / (max - min) * (bottom - top);
-            g.setStroke(Color.web("#dee2e6"));
-            g.strokeLine(LABEL_WIDTH, y0, getWidth(), y0);
-        }
-        g.setStroke(color);
-        g.setLineWidth(1.5);
-        int count = last - first + 1;
-        int stride = Math.max(1, count / (int) Math.max(1, plotWidth() * 2));
-        g.beginPath();
-        boolean started = false;
-        int prev = -1;
-        for (int i = first; i <= last; i += stride) {
-            prev = i;
-            if (!Double.isFinite(v[i])) {
-                started = false;
-                continue;
+        double finalMin = min, finalMax = max;
+        withPlotClip(g, plotH, () -> {
+            if (finalMin < 0 && finalMax > 0) {
+                double y0 = bottom - (0 - finalMin) / (finalMax - finalMin) * (bottom - top);
+                g.setStroke(Color.web("#dee2e6"));
+                g.strokeLine(LABEL_WIDTH, y0, getWidth(), y0);
             }
-            double x = xAt(time[i]), y = bottom - (v[i] - min) / (max - min) * (bottom - top);
-            if (!started) {
-                g.moveTo(x, y);
-                started = true;
-            } else {
-                g.lineTo(x, y);
+            g.setStroke(color);
+            g.setFill(color);
+            g.setLineWidth(1.5);
+            int count = last - first + 1;
+            int stride = Math.max(1, count / (int) Math.max(1, plotWidth() * 2));
+            g.beginPath();
+            int runPoints = 0;
+            double lastX = 0, lastY = 0;
+            int prev = -1;
+            for (int i = first; i <= last; i += stride) {
+                prev = i;
+                if (!Double.isFinite(v[i])) {
+                    if (runPoints == 1) g.fillOval(lastX - 2.5, lastY - 2.5, 5, 5);
+                    runPoints = 0;
+                    continue;
+                }
+                double x = xAt(time[i]), y = bottom - (v[i] - finalMin) / (finalMax - finalMin) * (bottom - top);
+                if (runPoints == 0) g.moveTo(x, y);
+                else g.lineTo(x, y);
+                runPoints++;
+                lastX = x;
+                lastY = y;
             }
-        }
-        if (prev < last && Double.isFinite(v[last])) {
-            double x = xAt(time[last]), y = bottom - (v[last] - min) / (max - min) * (bottom - top);
-            if (!started) g.moveTo(x, y);
-            else g.lineTo(x, y);
-        }
-        g.stroke();
-        g.restore();
+            if (prev < last && Double.isFinite(v[last])) {
+                double x = xAt(time[last]), y = bottom - (v[last] - finalMin) / (finalMax - finalMin) * (bottom - top);
+                if (runPoints == 0) g.moveTo(x, y);
+                else g.lineTo(x, y);
+                runPoints++;
+                lastX = x;
+                lastY = y;
+            }
+            if (runPoints == 1) g.fillOval(lastX - 2.5, lastY - 2.5, 5, 5);
+            g.stroke();
+        });
     }
 
     private void drawDigital(GraphicsContext g, double[] time, double[] v, int first, int last,
                              double top, double bottom, Color color, double plotH) {
-        double hi = top + 8, lo = bottom - 4, mid = (hi + lo) / 2;
-        if (lo <= hi) { hi = top + 2; lo = bottom - 2; mid = (hi + lo) / 2; }
-        g.save();
-        g.beginPath();
-        g.rect(LABEL_WIDTH, 0, Math.max(0, getWidth() - LABEL_WIDTH), plotH);
-        g.clip();
-        g.setLineWidth(1.5);
-        int i = first;
-        while (i <= last) {
-            int j = i;
-            while (j + 1 <= last && v[j + 1] == v[i]) j++;
-            double rawEnd = j + 1 < time.length ? time[j + 1] : (time.length == 1 ? viewEnd : time[j]);
-            double x0 = Math.max(LABEL_WIDTH, xAt(time[i]));
-            double x1 = Math.min(getWidth(), xAt(rawEnd));
-            if (x1 < LABEL_WIDTH || x0 > getWidth() || x1 < x0) {
-                i = j + 1;
-                continue;
-            }
-            if (x1 == x0 && time.length == 1) x1 = Math.min(getWidth(), x0 + 4);
-            Logic l = Logic.values()[(int) v[i]];
-            switch (l) {
-                case HIGH -> {
-                    g.setStroke(color);
-                    g.strokeLine(x0, hi, x1, hi);
+        double hi = (bottom - top <= 12) ? top + 2 : top + 8;
+        double lo = (bottom - top <= 12) ? bottom - 2 : bottom - 4;
+        double mid = (hi + lo) / 2;
+        withPlotClip(g, plotH, () -> {
+            g.setLineWidth(1.5);
+            int i = first;
+            while (i <= last) {
+                int j = i;
+                while (j + 1 <= last && v[j + 1] == v[i]) j++;
+                double rawEnd = j + 1 < time.length ? time[j + 1] : (time.length == 1 ? viewEnd : time[j]);
+                double x0 = Math.max(LABEL_WIDTH, xAt(time[i]));
+                double x1 = Math.min(getWidth(), xAt(rawEnd));
+                if (x1 < LABEL_WIDTH || x0 > getWidth() || x1 < x0) {
+                    i = j + 1;
+                    continue;
                 }
-                case LOW -> {
-                    g.setStroke(color);
-                    g.strokeLine(x0, lo, x1, lo);
-                }
-                case X -> {
-                    g.setFill(Symbols.UNKNOWN.deriveColor(0, 1, 1, 0.2));
-                    g.fillRect(x0, hi, x1 - x0, lo - hi);
-                    g.setStroke(Symbols.UNKNOWN);
-                    g.strokeRect(x0, hi, x1 - x0, lo - hi);
-                    if (x1 - x0 > 14) {
-                        g.setFill(Symbols.UNKNOWN);
-                        g.setTextAlign(TextAlignment.CENTER);
-                        g.fillText("X", (x0 + x1) / 2, mid);
+                if (x1 == x0 && time.length == 1) x1 = Math.min(getWidth(), x0 + 4);
+                Logic l = Logic.values()[(int) v[i]];
+                switch (l) {
+                    case HIGH -> {
+                        g.setStroke(color);
+                        g.strokeLine(x0, hi, x1, hi);
+                    }
+                    case LOW -> {
+                        g.setStroke(color);
+                        g.strokeLine(x0, lo, x1, lo);
+                    }
+                    case X -> {
+                        g.setFill(Symbols.UNKNOWN.deriveColor(0, 1, 1, 0.2));
+                        g.fillRect(x0, hi, x1 - x0, lo - hi);
+                        g.setStroke(Symbols.UNKNOWN);
+                        g.strokeRect(x0, hi, x1 - x0, lo - hi);
+                        if (x1 - x0 > 14) {
+                            g.setFill(Symbols.UNKNOWN);
+                            g.setTextAlign(TextAlignment.CENTER);
+                            g.fillText("X", (x0 + x1) / 2, mid);
+                        }
+                    }
+                    case Z -> {
+                        g.setStroke(Color.GRAY);
+                        g.setLineDashes(4, 3);
+                        g.strokeLine(x0, mid, x1, mid);
+                        g.setLineDashes((double[]) null);
                     }
                 }
-                case Z -> {
-                    g.setStroke(Color.GRAY);
-                    g.setLineDashes(4, 3);
-                    g.strokeLine(x0, mid, x1, mid);
-                    g.setLineDashes((double[]) null);
+                if (j + 1 <= last && l.isKnown() && Logic.values()[(int) v[j + 1]].isKnown()) {
+                    g.setStroke(color);
+                    double xe = xAt(time[j + 1]);
+                    if (xe >= LABEL_WIDTH && xe <= getWidth()) g.strokeLine(xe, hi, xe, lo);
                 }
+                i = j + 1;
             }
-            if (j + 1 <= last && l.isKnown() && Logic.values()[(int) v[j + 1]].isKnown()) {
-                g.setStroke(color);
-                double xe = xAt(time[j + 1]);
-                if (xe >= LABEL_WIDTH && xe <= getWidth()) g.strokeLine(xe, hi, xe, lo);
-            }
-            i = j + 1;
-        }
-        g.restore();
+        });
     }
 
     private static int upperBound(double[] a, double key) {

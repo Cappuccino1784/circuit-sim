@@ -150,4 +150,14 @@ class CompilerTest {
         assertTrue(r.ok());
         assertFalse(has(r.problems(), false, "Several logic outputs", null));
     }
+
+    @Test
+    void checkWarnsWhenProbesExceedChannelLimit() {
+        Circuit c = new Circuit();
+        Edits.place(c, "dc-voltage", 0, 0, 1);
+        Edits.place(c, "ground", 0, 4, 0);
+        for (int i = 0; i < 5; i++) Edits.place(c, "voltage-probe", i * 2, 0, 0);
+        var problems = CircuitCompiler.check(c);
+        assertTrue(has(problems, false, "4 analog probes", null));
+    }
 }
