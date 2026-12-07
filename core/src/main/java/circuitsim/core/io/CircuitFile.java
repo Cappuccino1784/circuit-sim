@@ -145,6 +145,11 @@ public final class CircuitFile {
         if (verNode == null || !verNode.isIntegralNumber()) {
             throw new FormatException("The file has no valid format version.");
         }
+        if (!verNode.canConvertToInt()) {
+            if (verNode.asText().startsWith("-")) throw new FormatException("The file has no valid format version.");
+            throw new FormatException("This circuit was saved by a newer version of CircuitSim (file format "
+                    + verNode.asText() + "). Please update the app to open it.");
+        }
         int version = verNode.asInt();
         if (version < 1) throw new FormatException("The file has no valid format version.");
         if (version > VERSION) {
@@ -194,7 +199,9 @@ public final class CircuitFile {
                     if (ptsNode == null || !ptsNode.isArray()) throw new FormatException("A wire is missing its points.");
                     List<Point> pts = new ArrayList<>();
                     for (JsonNode p : ptsNode) {
-                        if (!p.isArray() || p.size() != 2 || !p.get(0).isIntegralNumber() || !p.get(1).isIntegralNumber()) {
+                        if (!p.isArray() || p.size() != 2
+                                || !p.get(0).isIntegralNumber() || !p.get(0).canConvertToInt()
+                                || !p.get(1).isIntegralNumber() || !p.get(1).canConvertToInt()) {
                             throw new FormatException("A wire point is invalid.");
                         }
                         int px = checkedCoord(p.get(0).asInt(), "A wire point is out of range.");

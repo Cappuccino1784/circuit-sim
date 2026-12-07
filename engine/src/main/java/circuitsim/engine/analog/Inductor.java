@@ -10,12 +10,13 @@ public class Inductor extends AnalogElement {
     public Inductor(String name, int a, int b, double inductance, double initialCurrent) {
         super(name, a, b);
         setInductance(inductance);
+        if (!Double.isFinite(initialCurrent)) throw new IllegalArgumentException("Initial current must be finite");
         this.initialCurrent = initialCurrent;
         reset();
     }
 
     public final void setInductance(double l) {
-        if (!(l > 0)) throw new IllegalArgumentException("Inductance must be positive");
+        if (!(l > 0) || !Double.isFinite(l)) throw new IllegalArgumentException("Inductance must be positive");
         this.inductance = l;
     }
 

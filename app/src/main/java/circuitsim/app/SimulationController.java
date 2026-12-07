@@ -21,6 +21,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -37,6 +38,8 @@ final class SimulationController {
 
     private record Published(int gen, Snapshot snapshot) {}
 
+    private record Loop(int gen, ScheduledFuture<?> future) {}
+
     private static final long TICK_MS = 16;
     private static final long BUDGET_NS = 12_000_000;
 
@@ -46,13 +49,14 @@ final class SimulationController {
         return t;
     });
     private final AtomicReference<Published> latest = new AtomicReference<>();
-    private final AtomicReference<ScheduledFuture<?>> loopRef = new AtomicReference<>();
+    private final AtomicReference<Loop> loopRef = new AtomicReference<>();
     private final Listener listener;
     private volatile State state = State.STOPPED;
-    private volatile int generation;
+    private final AtomicInteger generation = new AtomicInteger();
     private CompiledCircuit compiled;      // touched by the simulation thread once running
     private TraceRecorder traces;
     private long revision = -1;
+    private double targetTime;
 
     SimulationController(Listener listener) { this.listener = listener; }
 
@@ -63,7 +67,7 @@ final class SimulationController {
     /** Latest results, or null when there are none (stopped, or after an error). */
     Snapshot latest() {
         Published p = latest.get();
-        return p != null && p.gen() == generation ? p.snapshot() : null;
+        return p != null && p.gen() == generation.get() ? p.snapshot() : null;
     }
 
     CompiledCircuit compiled() { return compiled; }
@@ -78,14 +82,15 @@ final class SimulationController {
     void run(Circuit circuit, long docRevision) {
         if (state == State.RUNNING || exec.isShutdown()) return;
         if (!ensureCompiled(circuit, docRevision, true)) return;
-        int gen = generation;
+        int gen = generation.get();
         CompiledCircuit cc = compiled;
         TraceRecorder tr = traces;
+        targetTime = cc.time();
         setState(State.RUNNING, "Running", problems);
         try {
-            loopRef.set(exec.scheduleWithFixedDelay(() -> tick(gen, cc, tr), 0, TICK_MS, TimeUnit.MILLISECONDS));
+            loopRef.set(new Loop(gen, exec.scheduleWithFixedDelay(() -> tick(gen, cc, tr), 0, TICK_MS, TimeUnit.MILLISECONDS)));
         } catch (RejectedExecutionException ignored) {
-            cancelLoop();
+            cancelLoop(gen);
         }
     }
 
@@ -98,12 +103,12 @@ final class SimulationController {
     void step(Circuit circuit, long docRevision) {
         pause();
         if (exec.isShutdown() || !ensureCompiled(circuit, docRevision, true)) return;
-        int gen = generation;
+        int gen = generation.get();
         CompiledCircuit cc = compiled;
         TraceRecorder tr = traces;
         setState(State.PAUSED, "Paused", problems);
         executeAsync(() -> {
-            if (gen != generation) return;
+            if (gen != generation.get()) return;
             try {
                 cc.step();
                 tr.record(cc.snapshot());
@@ -120,12 +125,12 @@ final class SimulationController {
     void operatingPoint(Circuit circuit, long docRevision) {
         reset(null);
         if (exec.isShutdown() || !ensureCompiled(circuit, docRevision, false)) return;
-        int gen = generation;
+        int gen = generation.get();
         CompiledCircuit cc = compiled;
         TraceRecorder tr = traces;
         setState(State.PAUSED, "DC operating point at t = 0", problems);
         executeAsync(() -> {
-            if (gen != generation) return;
+            if (gen != generation.get()) return;
             try {
                 cc.solveOperatingPoint();
                 tr.record(cc.snapshot());
@@ -141,10 +146,11 @@ final class SimulationController {
     /** Stops and discards the simulation; values return to their initial state. */
     void reset(String message) {
         cancelLoop();
-        generation++;
+        generation.incrementAndGet();
         compiled = null;
         traces = null;
         revision = -1;
+        targetTime = 0;
         latest.set(null);
         setState(State.STOPPED, message == null ? "Stopped" : message, List.of());
     }
@@ -152,10 +158,10 @@ final class SimulationController {
     /** Flips a switch in the running simulation. */
     void toggle(String componentId) {
         if (!isActive() || exec.isShutdown()) return;
-        int gen = generation;
+        int gen = generation.get();
         CompiledCircuit cc = compiled;
         executeAsync(() -> {
-            if (gen != generation) return;
+            if (gen != generation.get()) return;
             cc.toggle(componentId);
             publish(gen, cc);
         });
@@ -168,11 +174,11 @@ final class SimulationController {
     boolean update(Component c) {
         if (!isActive()) return true;
         if (exec.isShutdown()) return false;
-        int gen = generation;
+        int gen = generation.get();
         CompiledCircuit cc = compiled;
         Future<Boolean> f = null;
         try {
-            f = exec.submit(() -> gen == generation && cc.update(c));
+            f = exec.submit(() -> gen == generation.get() && cc.update(c));
             boolean ok = f.get(2, TimeUnit.SECONDS);
             if (ok) executeAsync(() -> publish(gen, cc));
             return ok;
@@ -187,7 +193,7 @@ final class SimulationController {
 
     void shutdown() {
         cancelLoop();
-        generation++;
+        generation.incrementAndGet();
         exec.shutdownNow();
     }
 
@@ -217,7 +223,7 @@ final class SimulationController {
         revision = docRevision;
         Snapshot initial = compiled.snapshot();
         if (recordInitial) traces.record(initial);
-        latest.set(new Published(generation, initial));
+        latest.set(new Published(generation.get(), initial));
         problems = result.problems();
         return true;
     }
@@ -225,14 +231,15 @@ final class SimulationController {
     private List<Problem> problems = List.of();
 
     private void tick(int gen, CompiledCircuit cc, TraceRecorder traces) {
-        if (gen != generation) return;
+        if (gen != generation.get()) return;
         double dt = cc.settings().timeStep();
-        double target = cc.time() + cc.settings().speed() * TICK_MS / 1000.0;
+        double slice = cc.settings().speed() * TICK_MS / 1000.0;
+        targetTime = Math.min(targetTime + slice, cc.time() + Math.max(dt * 2, slice * 4));
         double stop = cc.settings().stopTime();
-        if (stop > 0) target = Math.min(target, stop);
+        if (stop > 0) targetTime = Math.min(targetTime, stop);
         long start = System.nanoTime();
         try {
-            while (cc.time() < target - dt * 1e-6 && System.nanoTime() - start < BUDGET_NS) {
+            while (cc.time() < targetTime - dt * 1e-6 && System.nanoTime() - start < BUDGET_NS) {
                 cc.step();
                 traces.record(cc.snapshot());
             }
@@ -245,9 +252,9 @@ final class SimulationController {
         }
         publish(gen, cc);
         if (stop > 0 && cc.time() >= stop - dt * 1e-6) {
-            cancelLoop();
+            cancelLoop(gen);
             Platform.runLater(() -> {
-                if (gen == generation && state == State.RUNNING) {
+                if (gen == generation.get() && state == State.RUNNING) {
                     setState(State.PAUSED, "Reached the stop time");
                 }
             });
@@ -260,17 +267,20 @@ final class SimulationController {
     }
 
     private void publish(int gen, CompiledCircuit cc) {
-        if (gen != generation) return;
+        if (gen != generation.get()) return;
         Snapshot snap = cc.snapshot();
-        if (gen == generation) latest.set(new Published(gen, snap));
+        if (gen == generation.get()) {
+            latest.updateAndGet(cur -> cur == null || cur.gen() <= gen ? new Published(gen, snap) : cur);
+        }
     }
 
     private void fail(int gen, SimulationException e) {
-        cancelLoop();
-        if (gen != generation) return;
-        generation++;
-        latest.set(null); // never show values from a failed step
+        cancelLoop(gen);
+        if (!generation.compareAndSet(gen, gen + 1)) return;
+        int failedGen = gen + 1;
+        latest.getAndUpdate(p -> p != null && p.gen() == gen ? null : p); // never show values from a failed step
         Platform.runLater(() -> {
+            if (generation.get() != failedGen) return;
             List<String> ids = new ArrayList<>();
             // Element names are component ids, so the part can be highlighted.
             if (e.culprit() != null) ids.add(e.culprit());
@@ -280,8 +290,15 @@ final class SimulationController {
     }
 
     private void cancelLoop() {
-        ScheduledFuture<?> f = loopRef.getAndSet(null);
-        if (f != null) f.cancel(false);
+        Loop cur = loopRef.getAndSet(null);
+        if (cur != null) cur.future().cancel(false);
+    }
+
+    private void cancelLoop(int gen) {
+        Loop cur = loopRef.get();
+        if (cur != null && cur.gen() == gen && loopRef.compareAndSet(cur, null)) {
+            cur.future().cancel(false);
+        }
     }
 
     private void setState(State s, String message) {

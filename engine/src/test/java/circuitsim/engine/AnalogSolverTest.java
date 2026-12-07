@@ -262,4 +262,34 @@ class AnalogSolverTest {
         AnalogSolver s = solver(2, ind, new Resistor("R1", 1, 0, 10));
         assertEquals(0.25, s.current(ind), 1e-12);
     }
+
+    @Test
+    void positiveFeedbackSchmittTriggerSwitchesCleanly() throws Exception {
+        // Non-inverting Schmitt trigger: v+ = (vIn * 90k + vOut * 10k) / 100k, v- = 0, rails +-15 V.
+        // Upper threshold +1.67 V, lower threshold -1.67 V.
+        var vin = new VoltageSource("V1", 1, 0, new Waveform.Sine(3, 100, 0));
+        var op = new OpAmp("U1", 2, 0, 3, 1e5, 15, -15);
+        AnalogSolver s = solver(4, vin, op,
+                new Resistor("R1", 1, 2, 10_000),
+                new Resistor("Rf", 3, 2, 90_000),
+                new Resistor("RL", 3, 0, 10_000));
+        s.solveDc();
+        double min = s.voltage(3), max = s.voltage(3);
+        for (int k = 0; k < 200; k++) {
+            s.advance(5e-5);
+            min = Math.min(min, s.voltage(3));
+            max = Math.max(max, s.voltage(3));
+        }
+        assertTrue(max > 14.5 && min < -14.5, "expected full Schmitt switching, got [" + min + ", " + max + "]");
+    }
+
+    @Test
+    void failedLinearStepDoesNotAdvanceSolverTime() {
+        // An ungrounded/singular element that only fails on transient? Test dt=0 rejection & singular branch time preservation.
+        var s = solver(2,
+                new VoltageSource("V1", 1, 0, new Waveform.Dc(5)),
+                new VoltageSource("V2", 1, 0, new Waveform.Dc(3)));
+        assertThrows(SimulationException.class, () -> s.advance(1e-3));
+        assertEquals(0.0, s.time(), 0.0);
+    }
 }

@@ -59,5 +59,9 @@ class CircuitFileTest {
                 "{\"format\":\"circuitsim\",\"version\":1,\"components\":[],\"wires\":[{\"points\":[[0,0]]}]}"));
         assertThrows(CircuitFile.FormatException.class, () -> CircuitFile.fromJson(
                 "{\"format\":\"circuitsim\",\"version\":1,\"components\":[{\"id\":\"R1\",\"type\":\"resistor\",\"x\":\"abc\",\"y\":0}],\"wires\":[]}"));
+        assertThrows(CircuitFile.FormatException.class, () -> CircuitFile.fromJson(
+                "{\"format\":\"circuitsim\",\"version\":4294967297,\"components\":[],\"wires\":[]}"));
+        assertThrows(CircuitFile.FormatException.class, () -> CircuitFile.fromJson(
+                "{\"format\":\"circuitsim\",\"version\":1,\"components\":[],\"wires\":[{\"points\":[[4294967296,0],[1,0]]}]}"));
     }
 }

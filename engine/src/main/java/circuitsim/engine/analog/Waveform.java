@@ -41,8 +41,9 @@ public sealed interface Waveform {
 
         public double value(double t) {
             double period = 1 / frequency;
-            double phase = t - Math.floor(t / period + 1e-9) * period;
-            return phase < duty * period - 1e-12 * period ? high : low;
+            double eps = Math.max(1e-12 * period, 4 * Math.ulp(t));
+            double phase = t - Math.floor((t + eps) / period) * period;
+            return phase < duty * period - eps ? high : low;
         }
 
         @Override
@@ -53,7 +54,7 @@ public sealed interface Waveform {
         @Override
         public double nextBreakpoint(double t) {
             double period = 1 / frequency;
-            double eps = 1e-9 * period;
+            double eps = Math.max(1e-12 * period, 4 * Math.ulp(t));
             double k = Math.floor(t / period);
             for (int i = 0; i < 3; i++, k++) {
                 double rise = k * period;

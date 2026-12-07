@@ -9,7 +9,9 @@ public class Resistor extends AnalogElement {
     }
 
     public final void setResistance(double resistance) {
-        if (!(resistance > 0)) throw new IllegalArgumentException("Resistance must be positive");
+        if (!(resistance > 0) || !Double.isFinite(resistance)) {
+            throw new IllegalArgumentException("Resistance must be positive");
+        }
         this.resistance = resistance;
     }
 

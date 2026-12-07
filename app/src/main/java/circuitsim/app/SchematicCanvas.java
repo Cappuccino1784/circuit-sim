@@ -372,12 +372,17 @@ final class SchematicCanvas extends Pane {
 
     /** Cancels any wire, placement or drag in progress. */
     boolean cancelOperation() {
-        boolean any = wirePoints != null || tool != Tool.SELECT || band != null || dragBase != null || panning;
+        boolean any = wirePoints != null || tool != Tool.SELECT || band != null || dragging || panning;
         if (dragBase != null) {
-            doc.preview(dragBase);
+            if (dragging) {
+                doc.preview(dragBase);
+                doc.select(dragParts, dragWires);
+            }
             dragBase = null;
         }
         dragging = false;
+        lastDragDx = 0;
+        lastDragDy = 0;
         pendingToggle = null;
         panning = false;
         panButton = null;
@@ -419,7 +424,7 @@ final class SchematicCanvas extends Pane {
         Point gp = snap(e.getX(), e.getY());
         mouseGrid = gp;
         boolean panClick = e.getButton() == MouseButton.MIDDLE || (e.getButton() == MouseButton.SECONDARY && tool != Tool.WIRE);
-        if (spaceHeld || panClick) {
+        if ((spaceHeld || panClick) && dragBase == null && band == null && !wireByDrag) {
             if (!spaceHeld && e.getButton() == MouseButton.SECONDARY && tool == Tool.PLACE) {
                 cancelOperation();
                 redraw();
@@ -551,12 +556,10 @@ final class SchematicCanvas extends Pane {
 
     private void released(MouseEvent e) {
         Point gp = snap(e.getX(), e.getY());
-        if (panning) {
-            if (e.getButton() == panButton || panButton == null) {
-                panning = false;
-                panButton = null;
-                setCursor(spaceHeld ? Cursor.OPEN_HAND : toolCursor());
-            }
+        if (panning && (e.getButton() == panButton || panButton == null)) {
+            panning = false;
+            panButton = null;
+            setCursor(spaceHeld ? Cursor.OPEN_HAND : toolCursor());
             return;
         }
         if (e.getButton() != MouseButton.PRIMARY) return;

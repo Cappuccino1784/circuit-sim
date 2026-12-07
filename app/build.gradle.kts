@@ -40,7 +40,7 @@ tasks.register<Exec>("jpackage") {
             "--input", installDir.get().asFile.absolutePath,
             "--main-jar", jarTask.get().archiveFileName.get(),
             "--main-class", "circuitsim.app.Launcher",
-            "--java-options", "--enable-native-access=javafx.graphics",
+            "--java-options", "--enable-native-access=javafx.graphics,ALL-UNNAMED",
             "--dest", outDir.get().asFile.absolutePath,
         )
     }
