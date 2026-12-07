@@ -45,4 +45,19 @@ class CircuitFileTest {
         assertEquals("1k", c.components().getFirst().property("resistance"));
         assertEquals(1, c.components().getFirst().rotation());
     }
+
+    @Test
+    void rejectsMalformedFieldsAndDiagonalWires() {
+        assertThrows(CircuitFile.FormatException.class, () -> CircuitFile.fromJson(null));
+        assertThrows(CircuitFile.FormatException.class, () -> CircuitFile.fromJson(
+                "{\"format\":\"circuitsim\",\"version\":true,\"components\":[],\"wires\":[]}"));
+        assertThrows(CircuitFile.FormatException.class, () -> CircuitFile.fromJson(
+                "{\"format\":\"circuitsim\",\"version\":1,\"settings\":{\"timeStep\":\"Infinity\"},\"components\":[],\"wires\":[]}"));
+        assertThrows(CircuitFile.FormatException.class, () -> CircuitFile.fromJson(
+                "{\"format\":\"circuitsim\",\"version\":1,\"components\":[],\"wires\":[{\"points\":[[0,0],[3,4]]}]}"));
+        assertThrows(CircuitFile.FormatException.class, () -> CircuitFile.fromJson(
+                "{\"format\":\"circuitsim\",\"version\":1,\"components\":[],\"wires\":[{\"points\":[[0,0]]}]}"));
+        assertThrows(CircuitFile.FormatException.class, () -> CircuitFile.fromJson(
+                "{\"format\":\"circuitsim\",\"version\":1,\"components\":[{\"id\":\"R1\",\"type\":\"resistor\",\"x\":\"abc\",\"y\":0}],\"wires\":[]}"));
+    }
 }

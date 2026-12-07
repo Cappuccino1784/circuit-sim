@@ -29,6 +29,20 @@ public record PartDef(String id, String name, String category, String keywords, 
     public PartDef {
         pins = List.copyOf(pins);
         properties = List.copyOf(properties);
+        bounds = bounds.clone();
+        int[][] paths = new int[dcPaths.length][];
+        for (int i = 0; i < dcPaths.length; i++) paths[i] = dcPaths[i].clone();
+        dcPaths = paths;
+    }
+
+    @Override
+    public int[] bounds() { return bounds.clone(); }
+
+    @Override
+    public int[][] dcPaths() {
+        int[][] copy = new int[dcPaths.length][];
+        for (int i = 0; i < dcPaths.length; i++) copy[i] = dcPaths[i].clone();
+        return copy;
     }
 
     public boolean isDigital() {

@@ -12,7 +12,10 @@ public class OpAmp extends AnalogElement {
 
     public OpAmp(String name, int plus, int minus, int out, double gain, double vMax, double vMin) {
         super(name, plus, minus, out);
-        if (!(vMax > vMin)) throw new IllegalArgumentException("Positive rail must be above negative rail");
+        if (!(gain > 0) || !Double.isFinite(gain)) throw new IllegalArgumentException("Gain must be positive");
+        if (!Double.isFinite(vMax) || !Double.isFinite(vMin) || !(vMax > vMin)) {
+            throw new IllegalArgumentException("Positive rail must be above negative rail");
+        }
         this.gain = gain;
         this.vMax = vMax;
         this.vMin = vMin;
@@ -41,11 +44,19 @@ public class OpAmp extends AnalogElement {
     @Override
     public void stamp(Mna m, AnalogState s) {
         double vd = s.v(n[0]) - s.v(n[1]);
-        // Limit how far the input difference may jump in one iteration while the output swings.
-        double maxStep = 10 * (vMax - vMin) / gain + 0.1;
-        if (Math.abs(vd - vdLast) > maxStep && Math.abs(vd) > maxStep) {
-            vd = vdLast + Math.copySign(maxStep, vd - vdLast);
+        if (s.iteration() == 0) vdLast = vd;
+        double mid = (vMax + vMin) / 2, half = (vMax - vMin) / 2;
+        double center = mid / gain, band = half / gain;
+        // Break 2-cycle saturation oscillations by snapping across the linear band onto its center.
+        if ((vdLast - center) * (vd - center) < 0 && Math.abs(vd - vdLast) > 4 * band) {
+            vd = center;
             s.markLimited();
+        } else {
+            double maxStep = Math.max(4 * band, 0.5 * Math.abs(vdLast - center));
+            if (Math.abs(vd - vdLast) > maxStep && Math.abs(vd - center) > 2 * band) {
+                vd = vdLast + Math.copySign(maxStep, vd - vdLast);
+                s.markLimited();
+            }
         }
         vdLast = vd;
         double g = slope(vd);

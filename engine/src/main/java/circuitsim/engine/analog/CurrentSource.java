@@ -13,12 +13,16 @@ public class CurrentSource extends AnalogElement {
 
     @Override
     public void stamp(Mna m, AnalogState s) {
-        m.current(n[0], n[1], waveform.value(s.time()) * s.sourceScale());
+        m.current(n[0], n[1], sample(s) * s.sourceScale());
     }
 
     @Override
     public double current(AnalogState s) {
-        return waveform.value(s.time());
+        return sample(s);
+    }
+
+    private double sample(AnalogState s) {
+        return s.isDc() ? waveform.value(s.time()) : waveform.valueAtStepEnd(s.stepStart(), s.time());
     }
 
     @Override

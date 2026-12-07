@@ -39,41 +39,52 @@ public final class Simulator {
 
     /** Computes the DC operating point at the current time (capacitors open, inductors shorted). */
     public void solveOperatingPoint() throws SimulationException {
-        if (digital != null) digital.runUntil(time);
+        if (digital != null) digital.settleOperatingPoint();
         if (analog == null) return;
         // Bridges can feed back (analog → logic → analog), so repeat until the logic side settles.
-        for (int pass = 0; pass < 10; pass++) {
+        for (int pass = 0; pass < 20; pass++) {
             analog.solveDc();
             if (digital == null) return;
             sampleAdcs();
             if (digital.nextEventTime() > time) return;
-            digital.runUntil(time);
+            digital.settleOperatingPoint();
         }
+        throw new SimulationException(
+                "The mixed-signal operating point did not settle.",
+                "Check for a feedback loop between analog and logic bridges.",
+                null);
     }
 
     /** Advances simulated time by dt. */
     public void step(double dt) throws SimulationException {
-        if (!(dt > 0)) throw new IllegalArgumentException("Time step must be positive");
+        if (!(dt > 0) || !Double.isFinite(dt)) throw new IllegalArgumentException("Time step must be positive");
         double target = time + dt;
-        double eps = dt * 1e-9;
+        double eps = Math.max(Math.ulp(Math.max(1.0, target)), dt * 1e-12);
         if (analog == null) {
-            digital.runUntil(target);
+            if (digital != null) digital.runUntil(target);
             time = target;
             return;
         }
-        if (digital != null) digital.runUntil(time);
+        if (digital != null) {
+            long before = digital.changeCount();
+            digital.runUntil(time);
+            if (hasDac && digital.changeCount() != before) analog.markDiscontinuity();
+        }
         while (time < target - eps) {
             double next = Math.min(target, analog.nextBreakpoint(time + eps));
             if (hasDac && digital != null) {
                 double te = digital.nextEventTime();
                 if (te > time + eps) next = Math.min(next, te);
             }
+            if (next <= time) next = target;
             analog.advance(next - time);
             time = next;
             if (digital != null) {
+                long before = digital.changeCount();
                 digital.runUntil(time);
                 sampleAdcs();
                 digital.runUntil(time);
+                if (hasDac && digital.changeCount() != before) analog.markDiscontinuity();
             }
         }
     }

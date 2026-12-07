@@ -92,4 +92,62 @@ class CompilerTest {
         assertFalse(r.ok());
         assertTrue(has(r.problems(), true, "R1", "R1"));
     }
+
+    @Test
+    void emptyCircuitAndStrayGroundAreRejected() {
+        var empty = CircuitCompiler.compile(new Circuit());
+        assertFalse(empty.ok());
+        assertTrue(has(empty.problems(), true, "empty", null));
+
+        Circuit stray = new Circuit();
+        Edits.place(stray, "dc-voltage", 0, 0, 1);
+        Edits.place(stray, "resistor", 0, 0, 1);
+        Edits.place(stray, "ground", 10, 10, 0); // disconnected ground
+        var r = CircuitCompiler.compile(stray);
+        assertFalse(r.ok());
+        assertTrue(has(r.problems(), true, "no ground", null));
+    }
+
+    @Test
+    void opAmpOutputShortToGroundAndCrossPropertyErrorsAreCaught() {
+        Circuit c = new Circuit();
+        var op = Edits.place(c, "opamp", 4, 4, 0);
+        Edits.place(c, "ground", 8, 4, 0); // opamp out is at (8,4)
+        c.replace(op.withProperty("vPos", "0").withProperty("vNeg", "5"));
+        var problems = CircuitCompiler.check(c);
+        assertTrue(has(problems, true, "Positive rail", "U1"));
+
+        c.replace(op.withProperty("vPos", "5").withProperty("vNeg", "0"));
+        var r = CircuitCompiler.compile(c);
+        assertFalse(r.ok());
+        assertTrue(has(r.problems(), true, "shorted to ground", "U1"));
+    }
+
+    @Test
+    void danglingWireStillFlagsLoosePinAndLiveUpdateValidates() {
+        Circuit c = new Circuit();
+        Edits.place(c, "dc-voltage", 0, 0, 1); // + (0,0), - (0,4)
+        Edits.place(c, "ground", 0, 4, 0);
+        var r1 = Edits.place(c, "resistor", 0, 0, 0); // (0,0)-(4,0)
+        wire(c, 4, 0, 6, 0); // dangling wire
+        var r = CircuitCompiler.compile(c);
+        assertTrue(r.ok());
+        assertTrue(has(r.problems(), false, "not connected", "R1"));
+        assertFalse(r.compiled().update(r1.withProperty("resistance", "0")));
+        assertTrue(r.compiled().update(r1.withProperty("resistance", "2.2k")));
+    }
+
+    @Test
+    void tristateBusDoesNotWarnMultipleDrivers() {
+        Circuit c = new Circuit();
+        Edits.place(c, "logic-switch", 0, 0, 0);  // out (2,0)
+        Edits.place(c, "logic-switch", 0, 4, 0);  // out (2,4)
+        Edits.place(c, "tristate", 2, 0, 0);      // out (6,0)
+        Edits.place(c, "tristate", 2, 4, 0);      // out (6,4)
+        Edits.place(c, "lamp", 6, 0, 0);
+        wire(c, 6, 0, 6, 4);
+        var r = CircuitCompiler.compile(c);
+        assertTrue(r.ok());
+        assertFalse(has(r.problems(), false, "Several logic outputs", null));
+    }
 }

@@ -213,4 +213,53 @@ class AnalogSolverTest {
         assertTrue(ex.getMessage().contains("cannot be solved"));
         assertTrue(ex.hint().contains("loop"));
     }
+
+    @Test
+    void opAmpRecoversFromSaturation() throws Exception {
+        // Non-inverting amp (gain = 2) driven by square wave jumping between 10 V (saturated at +15 V) and 1 V (linear 2 V).
+        var v = new VoltageSource("V1", 1, 0, new Waveform.Square(1, 10, 1000, 0.5));
+        var op = new OpAmp("U1", 1, 2, 3, 1e5, 15, -15);
+        AnalogSolver s = solver(4, v, op, new Resistor("Rf", 3, 2, 10_000), new Resistor("Rg", 2, 0, 10_000));
+        s.solveDc();
+        assertWithin1Percent(15.0, s.voltage(3));
+        for (int k = 0; k < 70; k++) s.advance(1e-5);
+        assertWithin1Percent(2.0, s.voltage(3));
+    }
+
+    @Test
+    void diodeReverseBiasCurrentAndOpenSwitchHighDynamicRange() throws Exception {
+        var v = new VoltageSource("V1", 1, 0, new Waveform.Dc(-10));
+        var d = new Diode("D1", 1, 2, 1e-14, 1);
+        var r = new Resistor("R1", 2, 0, 1000);
+        var sw = new Switch("S1", 2, 3, false);
+        var r2 = new Resistor("R2", 3, 0, 1000);
+        AnalogSolver s = solver(4, v, d, r, sw, r2);
+        s.solveDc();
+        // KCL: diode reverse current must match resistor current (no GMIN discrepancy).
+        assertEquals(s.current(d), s.current(r) + s.current(sw), 1e-15);
+        // Forward diode + open switch high dynamic range must not false-singularize LuSolver.
+        var v2 = new VoltageSource("V2", 1, 0, new Waveform.Dc(5));
+        AnalogSolver s2 = solver(4, v2, new Diode("D2", 1, 2, 1e-14, 1), new Resistor("R3", 2, 0, 10),
+                new Switch("S2", 2, 3, false), new Resistor("R4", 3, 0, 1000));
+        s2.solveDc();
+        assertTrue(s2.voltage(2) > 3.5);
+    }
+
+    @Test
+    void squareWaveTransientPhaseIsExactEvenWithCoarseStep() throws Exception {
+        var v = new VoltageSource("V1", 1, 0, new Waveform.Square(0, 5, 1000, 0.5));
+        AnalogSolver s = solver(2, v, new Resistor("R1", 1, 0, 1000));
+        // Step equals half period (0.5 ms): must stay high during [0, 0.5 ms], then low during [0.5 ms, 1.0 ms].
+        s.advance(0.5e-3);
+        assertEquals(5.0, s.voltage(1), 1e-9);
+        s.advance(0.5e-3);
+        assertEquals(0.0, s.voltage(1), 1e-9);
+    }
+
+    @Test
+    void inductorReportsInitialCurrentAtReset() {
+        var ind = new Inductor("L1", 1, 0, 1e-3, 0.25);
+        AnalogSolver s = solver(2, ind, new Resistor("R1", 1, 0, 10));
+        assertEquals(0.25, s.current(ind), 1e-12);
+    }
 }

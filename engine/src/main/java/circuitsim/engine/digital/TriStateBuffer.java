@@ -7,6 +7,9 @@ public class TriStateBuffer extends DigitalElement {
     }
 
     @Override
+    boolean isCombinational() { return true; }
+
+    @Override
     protected void evaluate(DigitalSimulator sim) {
         Logic en = in(sim, 1);
         Logic v = switch (en) {

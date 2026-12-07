@@ -4,7 +4,7 @@ package circuitsim.engine.analog;
 public class Switch extends AnalogElement {
     static final double R_ON = 1e-3;
     static final double R_OFF = 1e9;
-    private final boolean initiallyClosed;
+    private boolean initiallyClosed;
     private boolean closed;
 
     public Switch(String name, int a, int b, boolean closed) {
@@ -16,6 +16,11 @@ public class Switch extends AnalogElement {
     public boolean isClosed() { return closed; }
 
     public void setClosed(boolean closed) { this.closed = closed; }
+
+    public void setInitiallyClosed(boolean closed) {
+        this.initiallyClosed = closed;
+        this.closed = closed;
+    }
 
     @Override
     public void reset() { closed = initiallyClosed; }

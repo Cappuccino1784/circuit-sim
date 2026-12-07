@@ -21,7 +21,7 @@ public class Counter extends DigitalElement {
     @Override
     protected void start(DigitalSimulator sim) {
         lastClock = in(sim, 0);
-        drive(sim);
+        for (int i = 0; i < 4; i++) outImmediate(sim, i, unknown ? Logic.X : Logic.of((count >> i & 1) == 1));
     }
 
     @Override
@@ -31,9 +31,10 @@ public class Counter extends DigitalElement {
         if (rst == Logic.HIGH) {
             count = 0;
             unknown = false;
+        } else if (rst == Logic.X) {
+            if (count != 0 || (lastClock == Logic.LOW && clk == Logic.HIGH)) unknown = true;
         } else if (lastClock == Logic.LOW && clk == Logic.HIGH) {
-            if (rst == Logic.X) unknown = true;
-            else count = (count + 1) & 0xF;
+            count = (count + 1) & 0xF;
         }
         lastClock = clk;
         drive(sim);

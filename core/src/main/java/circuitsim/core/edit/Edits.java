@@ -8,6 +8,7 @@ import circuitsim.core.parts.PartDef;
 import circuitsim.core.parts.Parts;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -51,7 +52,7 @@ public final class Edits {
 
     private static void relocate(Circuit c, Set<String> ids, Set<Wire> selectedWires,
                                  UnaryOperator<Component> change, UnaryOperator<Wire> wireChange) {
-        Map<Point, Point> pinMoves = new HashMap<>();
+        Map<Point, List<Point>> pinMoves = new HashMap<>();
         Set<Point> stationaryPins = new HashSet<>();
         for (int i = 0; i < c.components().size(); i++) {
             Component old = c.components().get(i);
@@ -62,14 +63,32 @@ public final class Edits {
             }
             Component moved = change.apply(old);
             for (int p = 0; p < def.pins().size(); p++) {
-                pinMoves.putIfAbsent(def.pinPosition(old, p), def.pinPosition(moved, p));
+                pinMoves.computeIfAbsent(def.pinPosition(old, p), k -> new ArrayList<>())
+                        .add(def.pinPosition(moved, p));
             }
             c.components().set(i, moved);
         }
 
+        Set<Point> wireVertices = new HashSet<>();
+        Set<Point> splitPoints = new HashSet<>(stationaryPins);
+        splitPoints.addAll(pinMoves.keySet());
+        for (Wire w : c.wires()) {
+            wireVertices.addAll(w.points());
+            splitPoints.addAll(w.points());
+        }
+
+        List<Wire> expanded = new ArrayList<>();
+        for (Wire w : c.wires()) {
+            if (!selectedWires.contains(w) && (pinMoves.containsKey(w.start()) || pinMoves.containsKey(w.end()))) {
+                expanded.addAll(splitAt(w, splitPoints));
+            } else {
+                expanded.add(w);
+            }
+        }
+
         List<Wire> result = new ArrayList<>();
         List<Wire> stationaryWires = new ArrayList<>();
-        for (Wire w : c.wires()) {
+        for (Wire w : expanded) {
             if (selectedWires.contains(w)) {
                 result.add(wireChange.apply(w));
                 continue;
@@ -82,7 +101,8 @@ public final class Edits {
                 continue;
             }
             if (moveStart && moveEnd) {
-                Point ds = delta(start, pinMoves.get(start)), de = delta(end, pinMoves.get(end));
+                Point ds = delta(start, pinMoves.get(start).getFirst());
+                Point de = delta(end, pinMoves.get(end).getFirst());
                 if (ds.equals(de)) {
                     // Both ends move together: shift the whole wire and keep its shape.
                     result.add(w.translate(ds.x(), ds.y()));
@@ -90,28 +110,58 @@ public final class Edits {
                 }
             }
             List<Point> pts = new ArrayList<>(w.points());
-            if (moveStart) {
-                pts.set(0, pinMoves.get(start));
-            }
-            if (moveEnd) {
-                pts.set(pts.size() - 1, pinMoves.get(end));
-            }
+            if (moveStart) pts.set(0, pinMoves.get(start).getFirst());
+            if (moveEnd) pts.set(pts.size() - 1, pinMoves.get(end).getFirst());
             Wire routed = Wire.route(pts);
             if (routed != null) result.add(routed);
         }
-        // A moved pin that touched a part or the middle of a wire gets a new wire to keep the connection.
-        for (Map.Entry<Point, Point> m : pinMoves.entrySet()) {
-            Point from = m.getKey(), to = m.getValue();
-            if (from.equals(to)) continue;
-            boolean touches = stationaryPins.contains(from)
-                    || stationaryWires.stream().anyMatch(w -> w.contains(from));
-            if (touches) {
-                Wire bridge = Wire.route(List.of(from, to));
-                if (bridge != null) result.add(bridge);
+        // A moved pin that touched a part or a connected wire point gets a new wire to keep the connection.
+        for (Map.Entry<Point, List<Point>> m : pinMoves.entrySet()) {
+            Point from = m.getKey();
+            List<Point> tos = m.getValue().stream().distinct().toList();
+            boolean touchesStationary = stationaryPins.contains(from) || stationaryWires.stream().anyMatch(
+                    w -> w.points().contains(from) || (wireVertices.contains(from) && w.passesThrough(from)));
+            if (touchesStationary) {
+                for (Point to : tos) {
+                    if (!from.equals(to)) {
+                        Wire bridge = Wire.route(List.of(from, to));
+                        if (bridge != null) result.add(bridge);
+                    }
+                }
+            } else if (tos.size() > 1) {
+                Point anchor = tos.getFirst();
+                for (int i = 1; i < tos.size(); i++) {
+                    Wire bridge = Wire.route(List.of(anchor, tos.get(i)));
+                    if (bridge != null) result.add(bridge);
+                }
             }
         }
         c.wires().clear();
         c.wires().addAll(result);
+    }
+
+    private static List<Wire> splitAt(Wire w, Set<Point> splitPoints) {
+        List<Wire> out = new ArrayList<>();
+        List<Point> cur = new ArrayList<>();
+        List<Point> pts = w.points();
+        cur.add(pts.getFirst());
+        for (int i = 0; i + 1 < pts.size(); i++) {
+            Point a = pts.get(i), b = pts.get(i + 1);
+            List<Point> mids = new ArrayList<>();
+            for (Point p : splitPoints) {
+                if (!p.equals(a) && !p.equals(b) && Wire.onSegment(a, b, p)) mids.add(p);
+            }
+            mids.sort(Comparator.comparingInt(p -> Math.abs(p.x() - a.x()) + Math.abs(p.y() - a.y())));
+            for (Point m : mids) {
+                cur.add(m);
+                out.add(new Wire(cur));
+                cur = new ArrayList<>();
+                cur.add(m);
+            }
+            cur.add(b);
+        }
+        if (cur.size() >= 2) out.add(new Wire(cur));
+        return out;
     }
 
     private static Point delta(Point from, Point to) { return new Point(to.x() - from.x(), to.y() - from.y()); }

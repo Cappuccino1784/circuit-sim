@@ -203,4 +203,43 @@ class ExamplesTest {
             for (var p : d.properties()) assertEquals(null, p.validate(p.defaultValue()), d.id() + "." + p.key());
         }
     }
+
+    @Test
+    void rlCircuitLogicGatesHalfAdderAndDividerBehaveCorrectly() throws Exception {
+        CompiledCircuit rl = compile("RL circuit");
+        runUntil(rl, 1e-3); // L/R = 100m / 100 = 1 ms
+        assertEquals(0.05 * (1 - Math.exp(-1)), rl.snapshot().current("A1"), 0.002);
+
+        CompiledCircuit gates = compile("Logic gates");
+        gates.toggle("SW1");
+        gates.step();
+        Snapshot sg = gates.snapshot();
+        assertEquals(Logic.LOW, lamp(gates, sg, "L1"));  // AND
+        assertEquals(Logic.HIGH, lamp(gates, sg, "L2")); // OR
+        assertEquals(Logic.HIGH, lamp(gates, sg, "L3")); // XOR
+
+        CompiledCircuit ha = compile("Half adder");
+        ha.toggle("SW1");
+        ha.toggle("SW2");
+        ha.step();
+        Snapshot sha = ha.snapshot();
+        assertEquals(Logic.LOW, lamp(ha, sha, "L1"));  // SUM
+        assertEquals(Logic.HIGH, lamp(ha, sha, "L2")); // CARRY
+
+        CompiledCircuit div = compile("D flip-flop divider");
+        runUntil(div, 0.30); // 2 Hz clock rises at 0.25 s
+        assertEquals(Logic.HIGH, lamp(div, div.snapshot(), "L1"));
+        runUntil(div, 0.80); // second rising edge at 0.75 s
+        assertEquals(Logic.LOW, lamp(div, div.snapshot(), "L1"));
+    }
+
+    @Test
+    void csvHeaderEscapesSpecialCharacters() throws Exception {
+        var ch = List.of(new circuitsim.core.netlist.Channel("=A,1", false, 0, "V"));
+        TraceRecorder rec = new TraceRecorder(ch, 16);
+        rec.record(new Snapshot(0.0, new double[] {1.23}, new Logic[] {null}, java.util.Map.of(), java.util.Map.of()));
+        StringWriter out = new StringWriter();
+        rec.writeCsv(out);
+        assertTrue(out.toString().startsWith("time (s),\"'=A,1 (V)\"\r\n"));
+    }
 }

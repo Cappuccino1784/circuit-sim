@@ -49,17 +49,19 @@ public record PropertyDef(String key, String label, String defaultValue, String 
 
     /** Returns null if the text is acceptable, otherwise a message explaining what to enter. */
     public String validate(String text) {
+        if (text == null) return "Enter a value.";
+        String trimmed = text.strip();
         switch (kind) {
             case BOOLEAN:
-                return "true".equals(text) || "false".equals(text) ? null : label + " must be true or false.";
+                return "true".equals(trimmed) || "false".equals(trimmed) ? null : label + " must be true or false.";
             case CHOICE:
-                return choices.contains(text) ? null : label + " must be one of " + String.join(", ", choices) + ".";
+                return choices.contains(trimmed) ? null : label + " must be one of " + String.join(", ", choices) + ".";
             default:
                 break;
         }
         double v;
         try {
-            v = Values.parse(text);
+            v = Values.parse(trimmed);
         } catch (IllegalArgumentException e) {
             return e.getMessage();
         }

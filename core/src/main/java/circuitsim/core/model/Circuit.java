@@ -50,18 +50,21 @@ public final class Circuit {
 
     /** Next free id with the given prefix, e.g. R3. */
     public String nextId(String prefix) {
-        int max = 0;
+        long max = 0;
         for (Component c : components) {
             String id = c.id();
             if (id.startsWith(prefix) && id.length() > prefix.length()) {
                 try {
-                    max = Math.max(max, Integer.parseInt(id.substring(prefix.length())));
+                    long n = Long.parseLong(id.substring(prefix.length()));
+                    if (n > max) max = n;
                 } catch (NumberFormatException ignored) {
                     // a custom id; not part of the numbering
                 }
             }
         }
-        return prefix + (max + 1);
+        long next = max + 1;
+        while (find(prefix + next).isPresent()) next++;
+        return prefix + next;
     }
 
     @Override

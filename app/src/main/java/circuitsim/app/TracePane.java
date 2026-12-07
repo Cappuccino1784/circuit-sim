@@ -50,9 +50,14 @@ final class TracePane extends Pane {
             if (data == null || e.getDeltaY() == 0) return;
             double t = timeAt(e.getX());
             double f = e.getDeltaY() > 0 ? 0.8 : 1.25;
+            double nextStart = t - (t - viewStart) * f;
+            double nextEnd = t + (viewEnd - t) * f;
+            double span = nextEnd - nextStart;
+            double minSpan = Math.max(1e-12, Math.abs(t) * 1e-12);
+            if (!Double.isFinite(span) || span < minSpan || span > 1e12) return;
             follow = false;
-            viewStart = t - (t - viewStart) * f;
-            viewEnd = t + (viewEnd - t) * f;
+            viewStart = nextStart;
+            viewEnd = nextEnd;
             redraw();
         });
         setOnMousePressed(e -> {
@@ -60,6 +65,7 @@ final class TracePane extends Pane {
             dragged = false;
         });
         setOnMouseDragged(e -> {
+            if (data == null) return;
             double dt = (e.getX() - dragX) / plotWidth() * (viewEnd - viewStart);
             if (Math.abs(e.getX() - dragX) > 2) dragged = true;
             if (!dragged) return;
@@ -136,13 +142,24 @@ final class TracePane extends Pane {
         }
         if (viewEnd <= viewStart) viewEnd = viewStart + 1e-9;
         double plotH = h - AXIS_HEIGHT;
+        if (plotH <= 4) return;
         double lane = plotH / shown.size();
 
         drawAxis(g, w, h, plotH);
         int first = lowerBound(time, viewStart), last = Math.min(n - 1, lowerBound(time, viewEnd) + 1);
         first = Math.max(0, first - 1);
         double readAt = Double.isNaN(cursor) ? tEnd : cursor;
-        int readIndex = Math.max(0, Math.min(n - 1, lowerBound(time, readAt)));
+        int digitalIdx;
+        int analogIdx;
+        if (Double.isNaN(cursor)) {
+            digitalIdx = analogIdx = n - 1;
+        } else {
+            int ub = upperBound(time, readAt);
+            digitalIdx = Math.max(0, Math.min(n - 1, ub - 1));
+            if (ub <= 0) analogIdx = 0;
+            else if (ub >= n) analogIdx = n - 1;
+            else analogIdx = Math.abs(readAt - time[ub - 1]) <= Math.abs(time[ub] - readAt) ? ub - 1 : ub;
+        }
 
         for (int k = 0; k < shown.size(); k++) {
             int ch = shown.get(k);
@@ -154,18 +171,31 @@ final class TracePane extends Pane {
             g.setLineWidth(1);
             g.strokeLine(LABEL_WIDTH, (k + 1) * lane, w, (k + 1) * lane);
             // Label column: name and value at the cursor (or the latest value).
+            int idx = c.digital() ? digitalIdx : analogIdx;
+            String value = c.digital() ? "logic " + Logic.values()[(int) v[idx]].symbol() : Values.format(v[idx], c.unit());
             g.setTextAlign(TextAlignment.LEFT);
-            g.setFill(color);
-            g.fillRect(6, top + 4, 10, 10);
-            g.setFill(Color.web("#1d2330"));
-            g.fillText(c.componentId(), 22, top + 9);
-            String value = c.digital() ? "logic " + Logic.values()[(int) v[readIndex]].symbol() : Values.format(v[readIndex], c.unit());
-            g.setFill(Color.web("#4a5160"));
-            g.fillText(value, 22, top + 25);
-            if (c.digital()) drawDigital(g, time, v, first, last, top, bottom, color);
-            else drawAnalog(g, time, v, first, last, top, bottom, color, c.unit());
+            if (lane >= 36) {
+                g.setFill(color);
+                g.fillRect(6, top + 4, 10, 10);
+                g.setFill(Color.web("#1d2330"));
+                g.fillText(c.componentId(), 22, top + 9);
+                g.setFill(Color.web("#4a5160"));
+                g.fillText(value, 22, top + 25);
+            } else {
+                double midY = (top + bottom) / 2;
+                g.setFill(color);
+                g.fillRect(6, midY - 5, 10, 10);
+                g.setFill(Color.web("#1d2330"));
+                g.fillText(c.componentId() + ": " + value, 22, midY);
+            }
+            if (c.digital()) drawDigital(g, time, v, first, last, top, bottom, color, plotH);
+            else drawAnalog(g, time, v, first, last, top, bottom, color, c.unit(), plotH);
         }
         if (!Double.isNaN(cursor)) {
+            g.save();
+            g.beginPath();
+            g.rect(LABEL_WIDTH, 0, Math.max(0, w - LABEL_WIDTH), plotH);
+            g.clip();
             double x = xAt(cursor);
             g.setStroke(Color.web("#495057"));
             g.setLineDashes(4, 3);
@@ -173,7 +203,8 @@ final class TracePane extends Pane {
             g.setLineDashes((double[]) null);
             g.setFill(Color.web("#495057"));
             g.setTextAlign(TextAlignment.LEFT);
-            g.fillText("cursor " + Values.format(cursor, "s"), Math.min(x + 4, w - 110), 10);
+            g.fillText("cursor " + Values.format(cursor, "s"), Math.max(LABEL_WIDTH + 4, Math.min(x + 4, w - 110)), 10);
+            g.restore();
         }
     }
 
@@ -185,10 +216,15 @@ final class TracePane extends Pane {
         double raw = span / Math.max(2, plotWidth() / 90);
         double mag = Math.pow(10, Math.floor(Math.log10(raw)));
         double step = raw / mag < 2 ? 2 * mag : raw / mag < 5 ? 5 * mag : 10 * mag;
+        if (!Double.isFinite(step) || step <= 0) return;
         g.setFill(Color.web("#4a5160"));
         g.setTextAlign(TextAlignment.CENTER);
-        for (double t = Math.ceil(viewStart / step) * step; t <= viewEnd; t += step) {
+        double start = Math.ceil(viewStart / step) * step;
+        for (int i = 0; i < 100; i++) {
+            double t = start + i * step;
+            if (t > viewEnd) break;
             double x = xAt(t);
+            if (x < LABEL_WIDTH || x > w) continue;
             g.setStroke(Color.web("#eef0f4"));
             g.strokeLine(x, 0, x, plotH);
             g.fillText(Values.format(Math.abs(t) < step / 1e6 ? 0 : t, "s"), x, plotH + AXIS_HEIGHT / 2);
@@ -196,7 +232,7 @@ final class TracePane extends Pane {
     }
 
     private void drawAnalog(GraphicsContext g, double[] time, double[] v, int first, int last,
-                            double top, double bottom, Color color, String unit) {
+                            double top, double bottom, Color color, String unit, double plotH) {
         double min = Double.MAX_VALUE, max = -Double.MAX_VALUE;
         for (int i = first; i <= last; i++) {
             if (Double.isFinite(v[i])) {
@@ -219,6 +255,10 @@ final class TracePane extends Pane {
         g.fillText(Values.format(max, unit), LABEL_WIDTH - 4, top + 6);
         g.fillText(Values.format(min, unit), LABEL_WIDTH - 4, bottom - 6);
         g.setFont(Font.font(12));
+        g.save();
+        g.beginPath();
+        g.rect(LABEL_WIDTH, 0, Math.max(0, getWidth() - LABEL_WIDTH), plotH);
+        g.clip();
         if (min < 0 && max > 0) {
             double y0 = bottom - (0 - min) / (max - min) * (bottom - top);
             g.setStroke(Color.web("#dee2e6"));
@@ -230,7 +270,13 @@ final class TracePane extends Pane {
         int stride = Math.max(1, count / (int) Math.max(1, plotWidth() * 2));
         g.beginPath();
         boolean started = false;
+        int prev = -1;
         for (int i = first; i <= last; i += stride) {
+            prev = i;
+            if (!Double.isFinite(v[i])) {
+                started = false;
+                continue;
+            }
             double x = xAt(time[i]), y = bottom - (v[i] - min) / (max - min) * (bottom - top);
             if (!started) {
                 g.moveTo(x, y);
@@ -239,19 +285,36 @@ final class TracePane extends Pane {
                 g.lineTo(x, y);
             }
         }
+        if (prev < last && Double.isFinite(v[last])) {
+            double x = xAt(time[last]), y = bottom - (v[last] - min) / (max - min) * (bottom - top);
+            if (!started) g.moveTo(x, y);
+            else g.lineTo(x, y);
+        }
         g.stroke();
+        g.restore();
     }
 
     private void drawDigital(GraphicsContext g, double[] time, double[] v, int first, int last,
-                             double top, double bottom, Color color) {
+                             double top, double bottom, Color color, double plotH) {
         double hi = top + 8, lo = bottom - 4, mid = (hi + lo) / 2;
+        if (lo <= hi) { hi = top + 2; lo = bottom - 2; mid = (hi + lo) / 2; }
+        g.save();
+        g.beginPath();
+        g.rect(LABEL_WIDTH, 0, Math.max(0, getWidth() - LABEL_WIDTH), plotH);
+        g.clip();
         g.setLineWidth(1.5);
         int i = first;
         while (i <= last) {
             int j = i;
             while (j + 1 <= last && v[j + 1] == v[i]) j++;
+            double rawEnd = j + 1 < time.length ? time[j + 1] : (time.length == 1 ? viewEnd : time[j]);
             double x0 = Math.max(LABEL_WIDTH, xAt(time[i]));
-            double x1 = Math.min(getWidth(), xAt(j + 1 < time.length ? time[j + 1] : time[j]));
+            double x1 = Math.min(getWidth(), xAt(rawEnd));
+            if (x1 < LABEL_WIDTH || x0 > getWidth() || x1 < x0) {
+                i = j + 1;
+                continue;
+            }
+            if (x1 == x0 && time.length == 1) x1 = Math.min(getWidth(), x0 + 4);
             Logic l = Logic.values()[(int) v[i]];
             switch (l) {
                 case HIGH -> {
@@ -283,10 +346,21 @@ final class TracePane extends Pane {
             if (j + 1 <= last && l.isKnown() && Logic.values()[(int) v[j + 1]].isKnown()) {
                 g.setStroke(color);
                 double xe = xAt(time[j + 1]);
-                if (xe >= LABEL_WIDTH) g.strokeLine(xe, hi, xe, lo);
+                if (xe >= LABEL_WIDTH && xe <= getWidth()) g.strokeLine(xe, hi, xe, lo);
             }
             i = j + 1;
         }
+        g.restore();
+    }
+
+    private static int upperBound(double[] a, double key) {
+        int lo = 0, hi = a.length;
+        while (lo < hi) {
+            int m = (lo + hi) >>> 1;
+            if (a[m] <= key) lo = m + 1;
+            else hi = m;
+        }
+        return lo;
     }
 
     private static int lowerBound(double[] a, double key) {

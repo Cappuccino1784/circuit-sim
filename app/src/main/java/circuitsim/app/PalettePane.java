@@ -13,6 +13,7 @@ import javafx.scene.control.TreeView;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.Dragboard;
 import javafx.scene.input.KeyCode;
+import javafx.scene.input.MouseButton;
 import javafx.scene.input.TransferMode;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
@@ -116,7 +117,7 @@ final class PalettePane extends VBox {
     private final class PartCell extends TreeCell<Object> {
         PartCell() {
             setOnMouseClicked(e -> {
-                if (isEmpty() || !e.isStillSincePress()) return;
+                if (isEmpty() || e.getButton() != MouseButton.PRIMARY || !e.isStillSincePress()) return;
                 if (getItem() instanceof PartDef d) {
                     onPick.accept(d.id());
                 } else if (getTreeItem() != null && !isInside(e.getPickResult().getIntersectedNode(), getDisclosureNode())) {

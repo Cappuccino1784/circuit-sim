@@ -25,8 +25,9 @@ public final class TraceRecorder {
     private final double[] time;
     private final double[][] values;
     private int size;
-    private int stride = 1;
+    private long stride = 1;
     private long calls;
+    private long version;
 
     public TraceRecorder(List<Channel> channels) {
         this(channels, 100_000);
@@ -41,6 +42,10 @@ public final class TraceRecorder {
 
     public List<Channel> channels() { return channels; }
 
+    public synchronized long version() { return version; }
+
+    public synchronized boolean isEmpty() { return size == 0; }
+
     public synchronized void record(Snapshot s) {
         if (calls++ % stride != 0) return;
         if (size == capacity) {
@@ -49,17 +54,19 @@ public final class TraceRecorder {
                 for (double[] v : values) v[i] = v[2 * i];
             }
             size = capacity / 2;
-            stride *= 2;
+            if (stride <= Long.MAX_VALUE / 2) stride *= 2;
         }
         time[size] = s.time();
         for (int c = 0; c < channels.size(); c++) values[c][size] = channels.get(c).read(s);
         size++;
+        version++;
     }
 
     public synchronized void clear() {
         size = 0;
         stride = 1;
         calls = 0;
+        version++;
     }
 
     public synchronized Traces copy() {
@@ -73,7 +80,8 @@ public final class TraceRecorder {
         Traces t = copy();
         out.append("time (s)");
         for (Channel c : t.channels()) {
-            out.append(',').append(c.componentId()).append(c.digital() ? " (logic)" : " (" + c.unit() + ")");
+            String header = c.componentId() + (c.digital() ? " (logic)" : " (" + c.unit() + ")");
+            out.append(',').append(escapeCsv(header));
         }
         out.append("\r\n");
         for (int i = 0; i < t.size(); i++) {
@@ -86,5 +94,14 @@ public final class TraceRecorder {
             }
             out.append("\r\n");
         }
+    }
+
+    private static String escapeCsv(String field) {
+        String safe = field;
+        if (!safe.isEmpty() && "=+-@".indexOf(safe.charAt(0)) >= 0) safe = "'" + safe;
+        if (safe.indexOf(',') >= 0 || safe.indexOf('"') >= 0 || safe.indexOf('\r') >= 0 || safe.indexOf('\n') >= 0) {
+            return '"' + safe.replace("\"", "\"\"") + '"';
+        }
+        return safe;
     }
 }
